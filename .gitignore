@@ -26,7 +26,10 @@ data/synth/
 data/synth2/
 data/renders/
 data/quality_embed.npz
-labels/images/
+# (labels/images stays in: the pose labels in labels.jsonl point at those files)
+
+# Backups merge-back makes of label files before rewriting them
+labels/*.before-merge-*
 
 # Server logs
 *.log

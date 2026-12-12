@@ -19,10 +19,14 @@ Bring your labels home
   Copy this whole folder back (or just its labels folder plus export_info.json),
   then on the home computer run:
       python export_portable.py merge-back "<path to this folder>"
-  Labels made here point at the smaller images; the angles themselves are unaffected.
+  Quality and aspect ratings made here store face boxes in the smaller images' pixels;
+  merge-back scales them back to the full-size images. Angles are unaffected.
+  (merge-back from before 2026-12-12 evening copied them unscaled; the new one
+  replaces such copies and keeps a labels/*.before-merge-* backup.)
 
 GitHub copy (private repo head-angle-ref, added 2026-12-12)
-  The repo holds the code, launchers, web/, labels/*.jsonl, the small data tables
+  The repo holds the code, launchers, web/, labels/ (the .jsonl files plus
+  labels/images, which the pose labels point at), the small data tables
   (final.csv, selection.csv, candidates.parquet, pose_v2/ results, aesthetic.csv ...)
   and tools/logs. Not in git (see .gitignore): images, thumbs, crops, synthetic
   renders, both virtual environments, Blender, the VRM samples and models/.
@@ -31,10 +35,11 @@ GitHub copy (private repo head-angle-ref, added 2026-12-12)
   - models/wd-convnext-tagger-v3, models/anime_aesthetic, models/waifu_scorer_v3:
     re-download from Hugging Face (SmilingWolf/wd-convnext-tagger-v3,
     deepghs/anime_aesthetic swinv2pv3_v0_448_ls0.2_x, Eugeoter/waifu-scorer-v3).
-  - Bounding boxes in the labels and tables here are in this copy's 1024 px images.
-    On the computer with the full-size images, clone into a NEW folder and bring the
-    labels across with export_portable.py merge-back (above); don't copy the data
-    tables over the home folder's own.
+  - Face boxes in the ratings and tables here are in this copy's 1024 px images.
+    On the computer with the full-size images, clone into a NEW folder and run, from
+    the home project:  python export_portable.py merge-back "<the clone>"
+    (with this version of export_portable.py; merge-back doesn't need the clone's
+    images). Don't copy the clone's data tables over the home folder's own.
 
 What's not included
   Debug overlays, thumbnails (rebuilt automatically), Blender renders, logs,

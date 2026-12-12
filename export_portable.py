@@ -5,6 +5,9 @@
               weights, and write setup / start files. Debug overlays, thumbnails, renders and logs
               are left out (the app rebuilds thumbnails on its own).
   merge-back  Run at home: bring labels and skips made in the copy back into this project.
+              Quality and aspect ratings get their face boxes scaled back to the full-size
+              images (and matched to this project's own boxes). Works on a git clone of the
+              copy too: the copy's images aren't needed, only its labels and export_info.json.
 
     python export_portable.py export C:/Users/me/face-angle-portable [--zip]
     python export_portable.py merge-back C:/Users/me/face-angle-portable
@@ -21,6 +24,7 @@ import shutil
 import sys
 import time
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -143,7 +147,8 @@ Bring your labels home
   Copy this whole folder back (or just its labels folder plus export_info.json),
   then on the home computer run:
       python export_portable.py merge-back "<path to this folder>"
-  Labels made here point at the smaller images; the angles themselves are unaffected.
+  Quality and aspect ratings made here store face boxes in the smaller images' pixels;
+  merge-back scales them back to the full-size images. Angles are unaffected.
 
 What's not included
   Debug overlays, thumbnails (rebuilt automatically), Blender renders, logs,
@@ -372,16 +377,18 @@ def make_zip(folder: Path) -> Path:
 # merge-back
 # ---------------------------------------------------------------------------
 
+def norm(line: str) -> str | None:
+    """A record in a canonical form, for spotting duplicates."""
+    try:
+        return json.dumps(json.loads(line), sort_keys=True, ensure_ascii=False)
+    except ValueError:
+        return None
+
+
 def merge_jsonl(src: Path, dst: Path) -> int:
     """Append records from src that dst doesn't have yet. Returns how many were added."""
     if not src.exists():
         return 0
-
-    def norm(line: str) -> str | None:
-        try:
-            return json.dumps(json.loads(line), sort_keys=True, ensure_ascii=False)
-        except ValueError:
-            return None
     existing = dst.read_text(encoding="utf-8") if dst.exists() else ""
     have = {norm(line) for line in existing.splitlines()}
     new = []
@@ -399,15 +406,147 @@ def merge_jsonl(src: Path, dst: Path) -> int:
     return len(new)
 
 
+# Ratings of library faces (Good/Acceptable/Poor, construction, perspective) store the face
+# box in the copy's shrunken image pixels; quality_model.py and the review tools find the face
+# again by that box, so it has to be scaled back up. Pose labels (labels.jsonl) carry their own
+# image in labels/images and are consistent as they are; skips and reviews use scale-free keys.
+BOXED_RATINGS = ["quality.jsonl", "aspects.jsonl"]
+SNAP_IOU = 0.7   # a scaled box this close to one of this project's face boxes becomes that box
+
+
+def box_iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+class HomePixels:
+    """Maps face boxes from a portable copy's images to this project's (full-size) images."""
+
+    def __init__(self, src: Path, max_side: int):
+        self.src, self.max_side = src, max_side
+        img_dir = DATA / "images"
+        self.images = {p.stem: p for p in img_dir.iterdir() if p.is_file()} if img_dir.exists() else {}
+        # Every face box this project knows per image. The tables don't always agree on a face's
+        # box (or its index), so the closest one wins rather than the first one found.
+        self.boxes: dict[str, set[tuple[float, ...]]] = {}
+        tables = [(DATA / "final.csv", "file")] + [(DATA / d / "results.csv", "image") for d in POSE_DIRS]
+        for path, col in tables:
+            if not path.exists():
+                continue
+            with open(path, encoding="utf-8", newline="") as fh:
+                for r in csv.DictReader(fh):
+                    v = (r.get("bbox") or "").split()
+                    if len(v) == 4 and r.get(col):
+                        stem = Path(r[col].replace("\\", "/")).stem
+                        self.boxes.setdefault(stem, set()).add(tuple(float(x) for x in v))
+        self._scales: dict[str, tuple[float, float]] = {}
+
+    def scale(self, stem: str) -> tuple[float, float]:
+        """(x, y) factor from this project's image to the copy's, as export_image made it."""
+        if stem not in self._scales:
+            w0, h0 = image_size(self.images[stem])
+            copy = self.src / "data" / "images" / f"{stem}.jpg"
+            if copy.exists():   # the copy's own image is the exact answer
+                w1, h1 = image_size(copy)
+                self._scales[stem] = (w1 / w0, h1 / h0)
+            else:               # e.g. a git clone without images: redo export_image's arithmetic
+                s = min(1.0, self.max_side / max(w0, h0))
+                self._scales[stem] = (1.0, 1.0) if s >= 1 else (round(w0 * s) / w0, round(h0 * s) / h0)
+        return self._scales[stem]
+
+    def upscale(self, rec: dict) -> tuple[dict, str]:
+        """The record in this project's pixels, and how: snapped / scaled / same / no image."""
+        stem = Path(str(rec.get("file", ""))).stem
+        bbox = rec.get("bbox")
+        if stem not in self.images or not bbox or len(bbox) != 4:
+            return rec, "no image"
+        sx, sy = self.scale(stem)
+        box = [float(c) / s for c, s in zip(bbox, (sx, sy, sx, sy))]
+        ref = max(self.boxes.get(stem, ()), key=lambda b: box_iou(box, b), default=None)
+        if ref is not None and box_iou(box, ref) >= SNAP_IOU:
+            new_box, how = [float(c) for c in ref], "snapped"
+        elif (sx, sy) == (1.0, 1.0):
+            new_box, how = [float(c) for c in bbox], "same"
+        else:
+            new_box, how = [round(c, 1) for c in box], "scaled"
+        new_file = self.images[stem].name
+        if new_box == [float(c) for c in bbox] and new_file == rec.get("file"):
+            return rec, how
+        # metrics (pixels, share, detail) stay as measured in the copy; nothing at home reads them.
+        return dict(rec, file=new_file, bbox=new_box,
+                    portable={"file": rec.get("file"), "bbox": bbox}), how
+
+
+def export_time_ns(src: Path) -> int | None:
+    try:
+        info = json.loads((src / "export_info.json").read_text(encoding="utf-8"))
+        return int(datetime.fromisoformat(info["exported"]).timestamp() * 1e9)
+    except (ValueError, KeyError, OSError):
+        return None
+
+
+def merge_rescaled(src: Path, dst: Path, since_ns: int | None, home: HomePixels) -> str:
+    """Like merge_jsonl, but ratings made in the copy (saved after the export) get their face box
+    scaled to this project's pixels. Copies an older merge-back appended unscaled are replaced
+    (the file is backed up first). Returns a one-line summary."""
+    if not src.exists():
+        return f"{dst.name}: not in the copy"
+    lines = dst.read_text(encoding="utf-8").splitlines() if dst.exists() else []
+    have = {norm(line) for line in lines}
+    stale: set[str] = set()
+    new: list[str] = []
+    how = Counter()
+    for line in src.read_text(encoding="utf-8").splitlines():
+        raw = norm(line)
+        if raw is None:
+            continue
+        rec = json.loads(line)
+        made_in_copy = since_ns is None or int(rec.get("saved_ns") or 0) >= since_ns
+        if not made_in_copy:   # exported from here in the first place: already in our pixels
+            if raw not in have:
+                have.add(raw)
+                new.append(line.strip())
+            continue
+        up, what = home.upscale(rec)
+        how[what] += 1
+        out = json.dumps(up, ensure_ascii=False)
+        if norm(out) != raw and raw in have:
+            stale.add(raw)    # an earlier merge-back brought this one over without scaling it
+        if norm(out) not in have:
+            have.add(norm(out))
+            new.append(out)
+    if stale:
+        backup = dst.with_name(f"{dst.name}.before-merge-{datetime.now():%Y%m%d-%H%M%S}")
+        shutil.copy2(dst, backup)
+        kept = [line for line in lines if norm(line) not in stale and line.strip()]
+        dst.write_text("\n".join(kept + new) + "\n", encoding="utf-8")
+    elif new:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        existing = "\n".join(lines)
+        with open(dst, "a", encoding="utf-8") as fh:
+            if existing and not existing.endswith("\n"):
+                fh.write("\n")
+            fh.write("\n".join(new) + "\n")
+    detail = ", ".join(f"{n} {what}" for what, n in how.most_common()) or "none made in the copy"
+    return (f"{dst.name}: {len(new)} added (boxes: {detail})"
+            + (f"; replaced {len(stale)} unscaled copies from an earlier merge (backup: {backup.name})" if stale else ""))
+
+
 def cmd_merge_back(args) -> None:
     src = Path(args.portable).resolve()
     if src == ROOT:
         sys.exit("That's this project. Pass the portable copy's folder.")
     if not (src / "export_info.json").exists():
         sys.exit(f"{src} doesn't look like a portable copy (no export_info.json).")
+    info = json.loads((src / "export_info.json").read_text(encoding="utf-8"))
+    home = HomePixels(src, int(info.get("max_side", 1024)))
+    since_ns = export_time_ns(src)
     added = merge_jsonl(src / "labels" / "labels.jsonl", LABELS / "labels.jsonl")
-    merge_jsonl(src / "labels" / "quality.jsonl", LABELS / "quality.jsonl")
-    merge_jsonl(src / "labels" / "aspects.jsonl", LABELS / "aspects.jsonl")
+    for name in BOXED_RATINGS:
+        print(merge_rescaled(src / "labels" / name, LABELS / name, since_ns, home))
     merge_jsonl(src / "labels" / "reference_reviews.jsonl", LABELS / "reference_reviews.jsonl")
     skipped = merge_jsonl(src / "labels" / "skipped.jsonl", LABELS / "skipped.jsonl")
     copied = 0
