@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Head Angle References</title>
+  <script>
+    // Apply the saved or system theme before first paint.
+    try {
+      const forced = new URLSearchParams(location.search).get("theme"); // ?theme=light|dark for previews
+      const saved = localStorage.getItem("refBrowserTheme");
+      document.documentElement.dataset.theme = ["light", "dark"].includes(forced) ? forced
+        : saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    } catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/archivo-narrow-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="browse.css">
+  <link rel="stylesheet" href="practice.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="browse">
+  <a class="skip" href="#grid">Skip to references</a>
+
+  <header class="masthead">
+    <!-- Logo slot: replace the contents of .brand with the logo when it exists. -->
+    <div class="brand"><span class="logo-slot" aria-hidden="true"></span><h1>Head Angle References</h1></div>
+    <button class="theme-toggle" id="theme-toggle" type="button">
+      <svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg>
+      <svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>
+      <span id="theme-label">Dark mode</span>
+    </button>
+  </header>
+
+  <main class="browse-main">
+    <aside class="rail" id="rail" aria-label="Angle and settings">
+      <section class="query" aria-label="Head angle">
+        <div class="head-box">
+          <div id="head-view" title="Drag to turn · Shift+drag to roll · Double-click to face front"></div>
+          <label class="model">
+            <span class="visually-hidden">Head model</span>
+            <select id="style" class="select">
+              <option value="loomis">Loomis head</option>
+              <option value="sphere">Sphere</option>
+            </select>
+          </label>
+        </div>
+        <p class="note head-note">Drag to turn · <b>Shift</b>+drag to roll · double-click to reset</p>
+
+        <div class="cells">
+          <div class="cell">
+            <label for="n-yaw">Yaw</label>
+            <input type="number" id="n-yaw" step="1">
+            <input type="range" id="s-yaw" min="-180" max="180" step="1" aria-label="Yaw">
+          </div>
+          <div class="cell">
+            <label for="n-pitch">Pitch</label>
+            <input type="number" id="n-pitch" step="1">
+            <input type="range" id="s-pitch" min="-90" max="90" step="1" aria-label="Pitch">
+          </div>
+          <div class="cell">
+            <label for="n-roll">Roll</label>
+            <input type="number" id="n-roll" step="1">
+            <input type="range" id="s-roll" min="-180" max="180" step="1" aria-label="Roll">
+          </div>
+        </div>
+        <button class="rail-open" id="rail-open" type="button" aria-expanded="false" aria-controls="rail-more">All settings</button>
+      </section>
+
+      <div class="rail-more" id="rail-more">
+        <section class="chart" aria-labelledby="chart-title">
+          <div class="chart-head">
+            <h2 id="chart-title">Where the drawings are</h2>
+            <span class="note" id="coverage-note"></span>
+          </div>
+          <canvas id="coverage" role="img" aria-label="Coverage chart: drawings per 15° of yaw and pitch. Click a cell to jump to that angle."></canvas>
+          <div class="legend">
+            <p class="note">One head per 15° of yaw and pitch, drawn at that angle. Bigger heads, more drawings. Click to jump there.</p>
+            <ul class="fills" aria-label="Confidence fill">
+              <li><span class="sw sw-high"></span>High</li>
+              <li><span class="sw sw-medium"></span>Medium</li>
+              <li><span class="sw sw-low"></span>Low confidence</li>
+            </ul>
+          </div>
+        </section>
+
+        <details class="section">
+          <summary>Range</summary>
+          <div class="presets" id="presets" aria-label="Preset angles"></div>
+          <div class="tol"><label for="t-yaw">Yaw ±</label><input type="range" id="t-yaw" min="1" max="45" step="1"><output id="t-yaw-v" for="t-yaw"></output></div>
+          <div class="tol"><label for="t-pitch">Pitch ±</label><input type="range" id="t-pitch" min="1" max="45" step="1"><output id="t-pitch-v" for="t-pitch"></output></div>
+          <div class="tol"><label for="t-roll">Roll ±</label><input type="range" id="t-roll" min="1" max="90" step="1"><output id="t-roll-v" for="t-roll"></output></div>
+          <label class="check"><input type="checkbox" id="ignore-roll"> Ignore roll</label>
+          <label class="check" title="Display only: turns each crop so the head sits upright. Exact for front views; a head that is both turned and tilted will look a little different in pitch than its listed angle."><input type="checkbox" id="straighten"> Straighten tilted faces</label>
+          <label class="check"><input type="checkbox" id="mirror"> Include mirrored images</label>
+          <button class="btn quiet" id="reset-tol" type="button">Reset range</button>
+        </details>
+
+        <details class="section">
+          <summary>Filters</summary>
+          <label class="field" for="search">Artist, character or series
+            <input type="search" id="search" placeholder="e.g. hatsune miku">
+          </label>
+          <label class="field" for="confidence">Pose confidence
+            <select class="select" id="confidence">
+              <option value="all">Any</option><option value="high">High only</option><option value="medium">Medium only</option>
+              <option value="usable">Medium or high</option><option value="low">Low only</option>
+            </select>
+          </label>
+          <p class="note">Ranks how far the angle estimate can be trusted, not the artwork. It is not a probability.</p>
+          <label class="field" for="detail">Reference quality
+            <select class="select" id="detail">
+              <option value="all">Any</option><option value="high">High only</option><option value="medium">Medium only</option>
+              <option value="usable">Medium or high</option><option value="limited">Limited only</option>
+              <option value="unknown">Unmeasured</option>
+            </select>
+          </label>
+          <p class="note">Estimates visible facial detail from crop size and edge sharpness. Soft styles can score lower.</p>
+          <label class="field" for="minPixels">Smallest face
+            <select class="select" id="minPixels">
+              <option value="0">Any size</option><option value="120">120 px</option><option value="180">180 px</option><option value="240">240 px</option><option value="320">320 px</option>
+            </select>
+          </label>
+        </details>
+
+        <details class="section">
+          <summary>Sort</summary>
+          <label class="field" for="sort">Order
+            <select id="sort" class="select">
+              <option value="closest">Closest angle</option>
+              <option value="fit">Most confident estimate</option>
+              <option value="uncertain">Least confident first</option>
+              <option value="largest">Largest face first</option>
+              <option value="fresh">New to me, most confident first</option>
+              <option value="random">Random</option>
+            </select>
+          </label>
+          <button class="btn quiet" id="shuffle" type="button" hidden>Shuffle again</button>
+        </details>
+
+        <details class="section dev">
+          <summary>Dev tools</summary>
+          <a class="dev-link" href="index.html">Pose checker</a>
+          <label class="field" for="scope">Scope
+            <select class="select" id="scope"><option value="angle">Current angle</option><option value="library">All angles</option></select>
+          </label>
+          <label class="field" for="my-rating">My rating
+            <select class="select" id="my-rating">
+              <option value="all">Any</option><option value="unrated">Unrated</option>
+              <option value="good">Good</option><option value="acceptable">Acceptable</option>
+              <option value="poor">Poor</option></select>
+          </label>
+          <label class="field" for="reviews">Reviews
+            <select class="select" id="reviews">
+              <option value="all">All faces</option><option value="done">Reviewed only</option><option value="unsure">My confidence 1–4</option><option value="unscored">Reviewed without score</option>
+              <option value="todo">Needs review</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="use-edits" checked> Use corrected angles</label>
+          <label class="check"><input type="checkbox" id="hiddenOnly"> Hidden only</label>
+          <div class="dev-actions">
+            <a class="btn quiet" href="index.html?queue=clear" target="_blank" rel="noopener">Start low-confidence review</a>
+            <button class="btn quiet" id="quality-run" type="button" disabled>Rate quality only</button>
+            <button class="btn quiet undo-remove" type="button" hidden>Undo remove</button>
+          </div>
+          <p id="review-total" class="note"></p>
+          <details id="baseline">
+            <summary>Library by quality and confidence</summary>
+            <p class="note">Choose a count to browse that group across all angles. Counts include each visible face once, before filters or mirroring.</p>
+            <div id="bands"></div>
+            <p class="note"><b>Reference quality.</b> Limited means the crop is under 120 px on its shorter side, covers less than 1.5% of the image, or scores below 10 for edge detail. High requires at least 220 px, 5% coverage and 14 edge units. Other measured faces are medium.</p>
+            <p class="note"><b>Pose confidence.</b> High starts at 80 points, medium at 60. Start at 100. Subtract 350 times the fit error and 9 for each missing landmark out of 11. Subtract 35 for competing poses and 15 for detection below 0.9. When the two yaw checks differ by more than 15°, subtract the gap in degrees minus 10, up to 30 points. Round to the nearest point with a minimum of zero.</p>
+            <p class="note">Edge detail is the mean absolute Laplacian of a grayscale face crop resized to 128 × 128, with individual responses capped at 60.</p>
+          </details>
+        </details>
+      </div>
+    </aside>
+
+    <section class="results" aria-labelledby="result-count">
+      <div class="results-head">
+        <h2 id="result-count" aria-live="polite">Loading references</h2>
+        <p class="summary">
+          <span id="summary"></span>
+          <button class="btn quiet" id="reset-filters" type="button">Clear filters</button>
+          <span id="status" class="note" role="status"></span>
+        </p>
+      </div>
+      <div id="empty" class="empty" hidden></div>
+      <div id="grid" class="grid" tabindex="-1"></div>
+      <div class="more-row"><button class="btn" id="more" type="button" hidden>Show more</button></div>
+    </section>
+  </main>
+
+  <dialog id="viewer" aria-label="Reference">
+    <div class="viewer-body">
+      <div id="viewer-stage">
+        <div id="viewer-canvas"><img id="viewer-img" alt="" draggable="false"></div>
+        <div class="viewer-tools">
+          <button class="tool" id="turn-left" type="button" title="Rotate view left ([)" aria-label="Rotate view left">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 8.5A6 6 0 1 1 6 14.6"/><path d="M4 4.5v4h4"/></svg></button>
+          <button class="tool" id="turn-right" type="button" title="Rotate view right (])" aria-label="Rotate view right">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 8.5A6 6 0 1 0 14 14.6"/><path d="M16 4.5v4h-4"/></svg></button>
+          <button class="tool" id="turn-straight" type="button" aria-pressed="false" title="Turn the picture so the head sits upright (roll only)">Straighten</button>
+          <button class="tool" id="turn-original" type="button" title="Restore the original view">Original</button>
+          <button class="tool" id="zoom-face" type="button">Face</button>
+          <button class="tool" id="zoom-fit" type="button">Whole image</button>
+        </div>
+      </div>
+      <div class="viewer-info">
+        <div id="viewer-angles"></div>
+        <div id="viewer-meta"></div>
+        <div class="viewer-actions">
+          <button class="btn primary" id="viewer-use" type="button">Use this angle</button>
+          <a id="viewer-link" class="btn" target="_blank" rel="noopener">Open on Danbooru</a>
+          <button class="btn quiet" id="viewer-close" type="button">Close</button>
+        </div>
+        <p class="note">Scroll to zoom · drag to pan · double-click to switch face and whole image · ← → to browse · Esc to close</p>
+
+        <div class="viewer-dev">
+          <div id="quality"></div>
+          <div class="row">
+            <button class="btn quiet remove-face" id="visibility" type="button">Remove &amp; next (X)</button>
+            <button class="btn quiet undo-remove" type="button" hidden>Undo remove</button>
+            <a class="btn quiet" id="review-face" target="_blank" rel="noopener">Review pose</a>
+          </div>
+          <div id="quality-tools" hidden>
+            <div class="row"><button class="btn quiet" id="quality-back" type="button">Back</button>
+            <button class="btn quiet" id="quality-skip" type="button">Skip (S)</button></div>
+            <p id="quality-progress" class="note"></p>
+          </div>
+          <div id="viewer-diag"></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="browse.js"></script>
+</body>
+</html>

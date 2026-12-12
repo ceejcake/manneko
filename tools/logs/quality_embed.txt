@@ -1,0 +1,14 @@
+C:\Users\hyose\OneDrive\Desktop\face-angle-portable\face-angle-portable\quality_model.py:78: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\torch\csrc\utils\tensor_numpy.cpp:219.)
+  x = torch.from_numpy(np.ascontiguousarray(crops[s:s + args.batch])).to(device)
+  64/33,415  65 crops/s
+  3,264/33,415  193 crops/s
+  6,464/33,415  197 crops/s
+  9,664/33,415  198 crops/s
+  12,864/33,415  198 crops/s
+  16,064/33,415  198 crops/s
+  19,264/33,415  198 crops/s
+  22,464/33,415  198 crops/s
+  25,664/33,415  198 crops/s
+  28,864/33,415  198 crops/s
+  32,064/33,415  198 crops/s
+33,415 embeddings (2048-d) -> C:\Users\hyose\OneDrive\Desktop\face-angle-portable\face-angle-portable\data\quality_embed.npz

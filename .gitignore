@@ -1,0 +1,35 @@
+# Environments and caches (rebuilt by "1 - setup (run once).bat" / pip)
+.venv/
+.venv-gpu/
+__pycache__/
+*.pyc
+hf_cache/
+
+# Snapshots kept on this machine only
+backups/
+
+# Model weights: too big for git. The trained pose network is attached to a GitHub
+# release; the others download from Hugging Face (see README.txt, "GitHub copy").
+models/
+
+# Tools downloaded rather than written here
+tools/blender-*/
+tools/blender_dl/
+tools/vrm_models/
+tools/scratch/
+
+# Images and everything rendered or cropped from them (GBs; Danbooru art is not ours to publish)
+data/images/
+data/thumbs/
+data/crops/
+data/synth/
+data/synth2/
+data/renders/
+data/quality_embed.npz
+labels/images/
+
+# Server logs
+*.log
+
+# Per-machine Claude Code settings
+.claude/settings.local.json

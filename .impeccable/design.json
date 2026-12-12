@@ -1,0 +1,568 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T09:50:22.404Z",
+  "title": "Design System: Head Angle References",
+  "extensions": {
+    "colorMeta": {
+      "plate-paper": {
+        "role": "neutral",
+        "displayName": "Plate Paper",
+        "canonical": "oklch(94.5% 0.004 106)",
+        "tonalRamp": [
+          "oklch(15% 0.002 106)",
+          "oklch(26% 0.004 106)",
+          "oklch(38% 0.004 106)",
+          "oklch(49% 0.004 106)",
+          "oklch(61% 0.004 106)",
+          "oklch(72% 0.004 106)",
+          "oklch(84% 0.003 106)",
+          "oklch(95% 0.001 106)"
+        ]
+      },
+      "dark-plate-paper": {
+        "role": "neutral",
+        "displayName": "Dark Plate Paper",
+        "canonical": "oklch(19.2% 0.003 68)",
+        "tonalRamp": [
+          "oklch(15% 0.002 68)",
+          "oklch(26% 0.002 68)",
+          "oklch(38% 0.003 68)",
+          "oklch(49% 0.003 68)",
+          "oklch(61% 0.003 68)",
+          "oklch(72% 0.002 68)",
+          "oklch(84% 0.002 68)",
+          "oklch(95% 0.001 68)"
+        ]
+      },
+      "paper-raised": {
+        "role": "neutral",
+        "displayName": "Raised Paper",
+        "canonical": "oklch(97.9% 0.003 106)",
+        "tonalRamp": [
+          "oklch(15% 0.002 106)",
+          "oklch(26% 0.002 106)",
+          "oklch(38% 0.003 106)",
+          "oklch(49% 0.003 106)",
+          "oklch(61% 0.003 106)",
+          "oklch(72% 0.002 106)",
+          "oklch(84% 0.002 106)",
+          "oklch(95% 0.001 106)"
+        ]
+      },
+      "dark-paper-raised": {
+        "role": "neutral",
+        "displayName": "Dark Raised Paper",
+        "canonical": "oklch(22.8% 0.005 68)",
+        "tonalRamp": [
+          "oklch(15% 0.003 68)",
+          "oklch(26% 0.004 68)",
+          "oklch(38% 0.005 68)",
+          "oklch(49% 0.005 68)",
+          "oklch(61% 0.005 68)",
+          "oklch(72% 0.005 68)",
+          "oklch(84% 0.003 68)",
+          "oklch(95% 0.001 68)"
+        ]
+      },
+      "plate-ink": {
+        "role": "neutral",
+        "displayName": "Plate Ink",
+        "canonical": "oklch(22.2% 0.000 90)",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(26% 0.000 90)",
+          "oklch(38% 0.000 90)",
+          "oklch(49% 0.000 90)",
+          "oklch(61% 0.000 90)",
+          "oklch(72% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "dark-plate-ink": {
+        "role": "neutral",
+        "displayName": "Dark Plate Ink",
+        "canonical": "oklch(93.4% 0.011 90)",
+        "tonalRamp": [
+          "oklch(15% 0.007 90)",
+          "oklch(26% 0.010 90)",
+          "oklch(38% 0.011 90)",
+          "oklch(49% 0.011 90)",
+          "oklch(61% 0.011 90)",
+          "oklch(72% 0.011 90)",
+          "oklch(84% 0.007 90)",
+          "oklch(95% 0.002 90)"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Secondary Ink",
+        "canonical": "oklch(43.5% 0.008 89)",
+        "tonalRamp": [
+          "oklch(15% 0.005 89)",
+          "oklch(26% 0.008 89)",
+          "oklch(38% 0.008 89)",
+          "oklch(49% 0.008 89)",
+          "oklch(61% 0.008 89)",
+          "oklch(72% 0.008 89)",
+          "oklch(84% 0.005 89)",
+          "oklch(95% 0.002 89)"
+        ]
+      },
+      "dark-ink-secondary": {
+        "role": "neutral",
+        "displayName": "Dark Secondary Ink",
+        "canonical": "oklch(75.2% 0.015 85)",
+        "tonalRamp": [
+          "oklch(15% 0.009 85)",
+          "oklch(26% 0.014 85)",
+          "oklch(38% 0.015 85)",
+          "oklch(49% 0.015 85)",
+          "oklch(61% 0.015 85)",
+          "oklch(72% 0.014 85)",
+          "oklch(84% 0.010 85)",
+          "oklch(95% 0.003 85)"
+        ]
+      },
+      "ink-rule": {
+        "role": "neutral",
+        "displayName": "Rule Grey",
+        "canonical": "oklch(62.4% 0.011 88)",
+        "tonalRamp": [
+          "oklch(15% 0.007 88)",
+          "oklch(26% 0.010 88)",
+          "oklch(38% 0.011 88)",
+          "oklch(49% 0.011 88)",
+          "oklch(61% 0.011 88)",
+          "oklch(72% 0.010 88)",
+          "oklch(84% 0.007 88)",
+          "oklch(95% 0.002 88)"
+        ]
+      },
+      "dark-ink-rule": {
+        "role": "neutral",
+        "displayName": "Dark Rule Grey",
+        "canonical": "oklch(51.2% 0.012 82)",
+        "tonalRamp": [
+          "oklch(15% 0.007 82)",
+          "oklch(26% 0.011 82)",
+          "oklch(38% 0.012 82)",
+          "oklch(49% 0.012 82)",
+          "oklch(61% 0.012 82)",
+          "oklch(72% 0.011 82)",
+          "oklch(84% 0.008 82)",
+          "oklch(95% 0.003 82)"
+        ]
+      },
+      "vermilion-spot": {
+        "role": "primary",
+        "displayName": "Plate Vermilion",
+        "canonical": "oklch(56.9% 0.190 32)",
+        "tonalRamp": [
+          "oklch(15% 0.114 32)",
+          "oklch(26% 0.174 32)",
+          "oklch(38% 0.190 32)",
+          "oklch(49% 0.190 32)",
+          "oklch(61% 0.190 32)",
+          "oklch(72% 0.180 32)",
+          "oklch(84% 0.123 32)",
+          "oklch(95% 0.042 32)"
+        ]
+      },
+      "dark-vermilion-spot": {
+        "role": "primary",
+        "displayName": "Dark Plate Vermilion",
+        "canonical": "oklch(70.5% 0.188 34)",
+        "tonalRamp": [
+          "oklch(15% 0.113 34)",
+          "oklch(26% 0.172 34)",
+          "oklch(38% 0.188 34)",
+          "oklch(49% 0.188 34)",
+          "oklch(61% 0.188 34)",
+          "oklch(72% 0.178 34)",
+          "oklch(84% 0.122 34)",
+          "oklch(95% 0.042 34)"
+        ]
+      },
+      "vermilion-tint": {
+        "role": "secondary",
+        "displayName": "Vermilion Tint",
+        "canonical": "oklch(90.2% 0.033 41)",
+        "tonalRamp": [
+          "oklch(15% 0.020 41)",
+          "oklch(26% 0.030 41)",
+          "oklch(38% 0.033 41)",
+          "oklch(49% 0.033 41)",
+          "oklch(61% 0.033 41)",
+          "oklch(72% 0.031 41)",
+          "oklch(84% 0.021 41)",
+          "oklch(95% 0.007 41)"
+        ]
+      },
+      "dark-vermilion-tint": {
+        "role": "secondary",
+        "displayName": "Dark Vermilion Tint",
+        "canonical": "oklch(23.7% 0.032 35)",
+        "tonalRamp": [
+          "oklch(15% 0.019 35)",
+          "oklch(26% 0.029 35)",
+          "oklch(38% 0.032 35)",
+          "oklch(49% 0.032 35)",
+          "oklch(61% 0.032 35)",
+          "oklch(72% 0.030 35)",
+          "oklch(84% 0.021 35)",
+          "oklch(95% 0.007 35)"
+        ]
+      },
+      "tint-ink": {
+        "role": "secondary",
+        "displayName": "Tint Ink",
+        "canonical": "oklch(38.4% 0.053 37)",
+        "tonalRamp": [
+          "oklch(15% 0.032 37)",
+          "oklch(26% 0.049 37)",
+          "oklch(38% 0.053 37)",
+          "oklch(49% 0.053 37)",
+          "oklch(61% 0.053 37)",
+          "oklch(72% 0.050 37)",
+          "oklch(84% 0.034 37)",
+          "oklch(95% 0.012 37)"
+        ]
+      },
+      "dark-tint-ink": {
+        "role": "secondary",
+        "displayName": "Dark Tint Ink",
+        "canonical": "oklch(80.2% 0.033 42)",
+        "tonalRamp": [
+          "oklch(15% 0.020 42)",
+          "oklch(26% 0.030 42)",
+          "oklch(38% 0.033 42)",
+          "oklch(49% 0.033 42)",
+          "oklch(61% 0.033 42)",
+          "oklch(72% 0.031 42)",
+          "oklch(84% 0.021 42)",
+          "oklch(95% 0.007 42)"
+        ]
+      },
+      "art-ground": {
+        "role": "neutral",
+        "displayName": "Art Ground",
+        "canonical": "oklch(88.4% 0.005 107)",
+        "tonalRamp": [
+          "oklch(15% 0.003 107)",
+          "oklch(26% 0.005 107)",
+          "oklch(38% 0.005 107)",
+          "oklch(49% 0.005 107)",
+          "oklch(61% 0.005 107)",
+          "oklch(72% 0.005 107)",
+          "oklch(84% 0.003 107)",
+          "oklch(95% 0.001 107)"
+        ]
+      },
+      "dark-art-ground": {
+        "role": "neutral",
+        "displayName": "Dark Art Ground",
+        "canonical": "oklch(26.2% 0.005 68)",
+        "tonalRamp": [
+          "oklch(15% 0.003 68)",
+          "oklch(26% 0.004 68)",
+          "oklch(38% 0.005 68)",
+          "oklch(49% 0.005 68)",
+          "oklch(61% 0.005 68)",
+          "oklch(72% 0.004 68)",
+          "oklch(84% 0.003 68)",
+          "oklch(95% 0.001 68)"
+        ]
+      },
+      "stage-ground": {
+        "role": "neutral",
+        "displayName": "Stage Ground",
+        "canonical": "oklch(84.1% 0.007 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 107)",
+          "oklch(26% 0.006 107)",
+          "oklch(38% 0.007 107)",
+          "oklch(49% 0.007 107)",
+          "oklch(61% 0.007 107)",
+          "oklch(72% 0.006 107)",
+          "oklch(84% 0.004 107)",
+          "oklch(95% 0.002 107)"
+        ]
+      },
+      "dark-stage-ground": {
+        "role": "neutral",
+        "displayName": "Dark Stage Ground",
+        "canonical": "oklch(16.0% 0.003 68)",
+        "tonalRamp": [
+          "oklch(15% 0.002 68)",
+          "oklch(26% 0.002 68)",
+          "oklch(38% 0.003 68)",
+          "oklch(49% 0.003 68)",
+          "oklch(61% 0.003 68)",
+          "oklch(72% 0.003 68)",
+          "oklch(84% 0.002 68)",
+          "oklch(95% 0.001 68)"
+        ]
+      },
+      "scrim": {
+        "role": "neutral",
+        "displayName": "Scrim",
+        "canonical": "rgb(27 27 27 / .55)"
+      },
+      "dark-scrim": {
+        "role": "neutral",
+        "displayName": "Dark Scrim",
+        "canonical": "rgb(0 0 0 / .7)"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Result count headline and the vermilion Y/P/R readout numerals."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Chart title and collapsible section summaries."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "\"Fig. N\" on figure captions."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text, inputs and selects."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Readout cell labels and Y/P/R caption values, tabular."
+      },
+      "ui": {
+        "displayName": "UI",
+        "purpose": "Button and control text."
+      },
+      "note": {
+        "displayName": "Note",
+        "purpose": "Margin notes beside what they explain."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "Thumbnail zoom on hover (0.5s, scale 1.035)."
+      },
+      {
+        "name": "state-colour",
+        "value": "background-color .15s, color .15s",
+        "purpose": "Button ink inversion on hover."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition: none",
+        "purpose": "All transitions removed under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "900px",
+        "purpose": "At or below: rail becomes a sticky top strip plus an \"All settings\" bottom sheet; two-column grid; viewer stacks."
+      }
+    ],
+    "rule": {
+      "value": "1.5px",
+      "purpose": "Every panel border and divider, in plate ink. 1px only for thumbnail marks and dev controls."
+    },
+    "focus": {
+      "value": "outline: 2px solid var(--spot); outline-offset: 3px",
+      "purpose": "Global keyboard focus ring, the one non-angle use of vermilion."
+    },
+    "theme": {
+      "attribute": "data-theme on <html> (light | dark)",
+      "storageKey": "refBrowserTheme",
+      "override": "?theme=light|dark",
+      "firstVisit": "follows prefers-color-scheme",
+      "toggleLabel": "names the action: \"Dark mode\" / \"Light mode\""
+    },
+    "headPaletteRoles": {
+      "modelAgnostic": true,
+      "note": "Any head model (Loomis, sphere, a future anime face) maps its parts to these roles.",
+      "roles": {
+        "grid": "--ink-3",
+        "sideGuide": "--ink-3",
+        "outline": "--ink",
+        "jaw": "--ink",
+        "feature": "--ink",
+        "side": "--ink-2",
+        "center": "--spot",
+        "eyeline": "--spot",
+        "brow": "--spot",
+        "tick": "--spot",
+        "facing": "--spot",
+        "nose": "--spot",
+        "shell": "--paper-hi",
+        "eye": "--paper-hi",
+        "background": "--paper"
+      },
+      "shellOpacity": {
+        "light": 0.85,
+        "dark": 0.75
+      },
+      "flat": true
+    },
+    "confidenceFill": {
+      "high": "solid ink",
+      "medium": "45° ink hatching",
+      "low": "ink dots",
+      "note": "Encodings with a legend, never decoration, always ink."
+    },
+    "outOfScope": [
+      "web/index.html + web/style.css (Pose checker): private training tool, keeps its own dark look."
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Ruled paper button that inverts to ink on hover.",
+      "html": "<button class=\"ds-btn\">Open in viewer</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 14px;background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);border-radius:0;font:600 13.5px \"Libre Franklin\", system-ui, sans-serif;cursor:pointer;transition:background-color .15s,color .15s}.ds-btn:hover{background:var(--ink, #1B1B1B);color:var(--paper, #EDEDEA)}.ds-btn:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink-faced main action; ink, not vermilion.",
+      "html": "<button class=\"ds-btn-primary\">Use this angle</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 14px;background:var(--ink, #1B1B1B);color:var(--paper, #EDEDEA);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);border-radius:0;font:600 13.5px \"Libre Franklin\", system-ui, sans-serif;cursor:pointer;transition:background-color .15s,color .15s}.ds-btn-primary:hover{background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B)}.ds-btn-primary:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Underlined text action for secondary actions in a row.",
+      "html": "<button class=\"ds-btn-quiet\">Reset filters</button>",
+      "css": ".ds-btn-quiet{padding:2px 0;border:0;background:none;color:var(--ink, #1B1B1B);font:600 13px \"Libre Franklin\", system-ui, sans-serif;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.25em;cursor:pointer}.ds-btn-quiet:hover{text-decoration-thickness:2px}.ds-btn-quiet:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Ruled raised-paper field.",
+      "html": "<label class=\"ds-field\">Search<input class=\"ds-input\" type=\"search\" placeholder=\"Artist, character or series\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font:13px \"Libre Franklin\", system-ui, sans-serif;color:var(--tint-ink-2, #5C392F)}.ds-input{height:36px;width:100%;border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);border-radius:0;background:var(--paper-hi, #F8F8F6);color:var(--ink, #1B1B1B);font:14px \"Libre Franklin\", system-ui, sans-serif;padding:0 10px}.ds-input::placeholder{color:var(--ink-2, #53514C);opacity:1}.ds-input:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    },
+    {
+      "name": "Readout Cells",
+      "kind": "custom",
+      "refersTo": "readout-cell",
+      "description": "Fixed Y/P/R cells; vermilion numerals and square vermilion slider thumbs mark your angle.",
+      "html": "<div class=\"ds-cells\"><div class=\"ds-cell\"><span class=\"ds-cell-l\">Yaw</span><span class=\"ds-cell-n\">30</span><span class=\"ds-track\"><i style=\"left:58%\"></i></span></div><div class=\"ds-cell\"><span class=\"ds-cell-l\">Pitch</span><span class=\"ds-cell-n\">0</span><span class=\"ds-track\"><i style=\"left:50%\"></i></span></div><div class=\"ds-cell\"><span class=\"ds-cell-l\">Roll</span><span class=\"ds-cell-n\">−5</span><span class=\"ds-track\"><i style=\"left:47%\"></i></span></div></div>",
+      "css": ".ds-cells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);background:var(--paper, #EDEDEA);width:340px}.ds-cell{padding:8px 10px 10px;display:flex;flex-direction:column}.ds-cell+.ds-cell{border-left:var(--rule, 1.5px) solid var(--ink, #1B1B1B)}.ds-cell-l{font:600 13px \"Archivo Narrow\", \"Arial Narrow\", sans-serif;color:var(--ink-2, #53514C)}.ds-cell-n{font:700 34px/1.05 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;color:var(--spot, #CF3A1F);font-variant-numeric:tabular-nums;margin:2px 0 6px}.ds-track{position:relative;height:18px;background:linear-gradient(var(--ink, #1B1B1B),var(--ink, #1B1B1B)) center/100% 1.5px no-repeat}.ds-track i{position:absolute;top:3.5px;width:11px;height:11px;margin-left:-5.5px;background:var(--spot, #CF3A1F)}"
+    },
+    {
+      "name": "Figure Card",
+      "kind": "card",
+      "refersTo": "figure-thumb",
+      "description": "A numbered figure: ruled thumbnail, caption with mini head and Y/P/R, confidence swatch, byline with ink Δ.",
+      "html": "<button class=\"ds-card\"><span class=\"ds-thumb\"><span class=\"ds-mark\">Mirrored</span></span><span class=\"ds-cap\"><b class=\"ds-fig\">Fig. 1</b><svg class=\"ds-mini\" viewBox=\"-10 -10 20 20\"><circle r=\"8\"/><path d=\"M0 -8A4 8 0 0 1 0 8\"/><path d=\"M-8 0H8\"/><circle class=\"n\" cx=\"4\" cy=\"0\" r=\"1.9\"/></svg><span class=\"ds-ang\">Y+30° P0° R0°</span><span class=\"ds-sw\"></span></span><span class=\"ds-by\"><span>artist_name</span><span>Δ 1° · 148 px</span></span></button>",
+      "css": ".ds-card{display:flex;flex-direction:column;width:200px;padding:0;background:none;border:0;color:var(--ink, #1B1B1B);font:14px \"Libre Franklin\", system-ui, sans-serif;text-align:left;cursor:pointer}.ds-card:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;;outline-offset:4px}.ds-thumb{position:relative;aspect-ratio:1;background:var(--art, #D9D9D5);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B)}.ds-mark{position:absolute;left:6px;bottom:6px;background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B);font:600 12px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;padding:4px 6px;border:1px solid var(--ink, #1B1B1B)}.ds-cap{display:flex;align-items:center;gap:7px;margin-top:8px}.ds-fig{font:700 15px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif}.ds-mini{width:20px;height:20px;overflow:visible}.ds-mini circle,.ds-mini path{fill:none;stroke:var(--ink, #1B1B1B);stroke-width:1.2}.ds-mini .n{fill:var(--ink, #1B1B1B);stroke:none}.ds-ang{font:600 13px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;font-variant-numeric:tabular-nums}.ds-sw{margin-left:auto;width:13px;height:13px;border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);background:repeating-linear-gradient(45deg,var(--ink, #1B1B1B) 0 1.5px,transparent 1.5px 4px)}.ds-by{display:flex;justify-content:space-between;margin-top:5px;font-size:12.5px;color:var(--ink-2, #53514C)}"
+    },
+    {
+      "name": "Confidence Legend",
+      "kind": "custom",
+      "description": "Fill encoding: solid high, hatched medium, dotted low. Always ink.",
+      "html": "<ul class=\"ds-fills\"><li><span class=\"ds-s h\"></span>High</li><li><span class=\"ds-s m\"></span>Medium</li><li><span class=\"ds-s l\"></span>Low confidence</li></ul>",
+      "css": ".ds-fills{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;font:12.5px \"Libre Franklin\", system-ui, sans-serif;color:var(--ink, #1B1B1B)}.ds-fills li{display:flex;align-items:center;gap:7px}.ds-s{width:13px;height:13px;border:var(--rule, 1.5px) solid var(--ink, #1B1B1B)}.ds-s.h{background:var(--ink, #1B1B1B)}.ds-s.m{background:repeating-linear-gradient(45deg,var(--ink, #1B1B1B) 0 1.5px,transparent 1.5px 4px)}.ds-s.l{background:radial-gradient(var(--ink, #1B1B1B) .9px,transparent 1.2px) 0 0/4px 4px}"
+    },
+    {
+      "name": "Settings Section",
+      "kind": "custom",
+      "refersTo": "settings-rail",
+      "description": "Collapsible rail section on the tint: ink rule above, headline summary, drawn plus/minus.",
+      "html": "<div class=\"ds-rail\"><details class=\"ds-sec\" open><summary>Range</summary><p class=\"ds-note\">Presets and per-axis tolerance.</p></details><details class=\"ds-sec\"><summary>Filters</summary></details><details class=\"ds-sec ds-dev\"><summary>Dev tools</summary></details></div>",
+      "css": ".ds-rail{background:var(--tint, #F3D8CE);padding:0 20px 20px;width:340px;color:var(--ink, #1B1B1B)}.ds-sec{border-top:var(--rule, 1.5px) solid var(--ink, #1B1B1B)}.ds-sec>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:10px 0;font:700 19px/1.15 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;cursor:pointer}.ds-sec>summary::-webkit-details-marker{display:none}.ds-sec>summary::after{content:\"\";width:12px;height:12px;background:linear-gradient(var(--ink, #1B1B1B),var(--ink, #1B1B1B)) center/100% 1.5px no-repeat,linear-gradient(var(--ink, #1B1B1B),var(--ink, #1B1B1B)) center/1.5px 100% no-repeat}.ds-sec[open]>summary::after{background:linear-gradient(var(--ink, #1B1B1B),var(--ink, #1B1B1B)) center/100% 1.5px no-repeat}.ds-sec>summary:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}.ds-sec[open]{padding-bottom:18px}.ds-dev>summary{font:600 14px \"Libre Franklin\", system-ui, sans-serif;color:var(--tint-ink-2, #5C392F)}.ds-note{margin:0;font:12.5px/1.5 \"Libre Franklin\", system-ui, sans-serif;color:var(--tint-ink-2, #5C392F)}"
+    },
+    {
+      "name": "Masthead",
+      "kind": "nav",
+      "description": "Dashed 36px logo slot, condensed title, and an action-labelled theme toggle, ruled off below.",
+      "html": "<header class=\"ds-mast\"><div class=\"ds-brand\"><span class=\"ds-logo\"></span><b>Head Angle References</b></div><button class=\"ds-theme\"><svg viewBox=\"0 0 16 16\"><path d=\"M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z\"/></svg>Dark mode</button></header>",
+      "css": ".ds-mast{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 20px;border-bottom:var(--rule, 1.5px) solid var(--ink, #1B1B1B);background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B)}.ds-brand{display:flex;align-items:center;gap:12px}.ds-brand b{font:700 21px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif}.ds-logo{width:36px;height:36px;border:var(--rule, 1.5px) dashed var(--ink-3, #8A8780)}.ds-theme{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;background:transparent;color:var(--ink, #1B1B1B);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);font:600 13px \"Libre Franklin\", system-ui, sans-serif;cursor:pointer}.ds-theme svg{width:16px;height:16px;fill:currentColor}.ds-theme:hover{background:var(--ink, #1B1B1B);color:var(--paper, #EDEDEA)}.ds-theme:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    },
+    {
+      "name": "Dev Button",
+      "kind": "button",
+      "refersTo": "button-dev",
+      "description": "Dev-only control, a step below the learner's actions.",
+      "html": "<button class=\"ds-btn-dev\">Remove face</button>",
+      "css": ".ds-btn-dev{height:28px;padding:0 10px;font:600 12px \"Libre Franklin\", system-ui, sans-serif;border:1px solid var(--ink-3, #8A8780);border-radius:0;color:var(--ink-2, #53514C);background:transparent;cursor:pointer}.ds-btn-dev:hover{background:var(--ink-2, #53514C);color:var(--paper, #EDEDEA)}.ds-btn-dev:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Instruction Plate",
+    "overview": "The Reference browser is a printed study plate from a two-colour drawing manual. Black ink and a single vermilion spot sit on neutral plate paper. Every reference is a numbered figure with a caption, and the angle is shown as a drawn construction head, not only as numbers. The artwork carries all the colour on the page; the interface around it is ink, rules and paper.\n\nDensity is that of a manual page: compact type, tabular numerals, firm 1.5px rules dividing panels, and no ornament that does not carry information. Where a pattern appears (hatching, dotting), it is an encoding. Dark mode is the reversed plate: an ink ground, paper-coloured line, a lifted vermilion and a deep vermilion-brown tint. The system refuses the dark gallery with filter chips floating over the art.\n\nThe system is recorded from the shipped Reference browser (`web/browse.html`, `web/browse.css`, `web/browse.js`). The Pose checker (`web/index.html`, `web/style.css`) is a separate private labelling tool that keeps its older dark look; it is outside this system and none of these rules apply to it.",
+    "keyCharacteristics": [
+      "Two inks only: plate ink and one vermilion spot, with a pale vermilion tint for the settings rail.",
+      "Vermilion means \"your angle\" and nothing else (plus the keyboard focus ring).",
+      "Confidence is encoded by fill: solid, hatched, dotted. Never by colour.",
+      "1.5px ink rules, square corners everywhere, no shadows.",
+      "Condensed gothic for figures, readouts and headings; a plain sans for UI.",
+      "References are captioned figures: \"Fig. N\", a mini construction head, and the Y/P/R values."
+    ],
+    "rules": [
+      {
+        "name": "The Your-Angle Rule",
+        "section": "colors",
+        "body": "Full vermilion marks the learner's chosen angle and nothing else: readouts, pose slider thumbs, the head's facing lines, the chart's circle and tolerance box on the learner's cell. Tolerance slider thumbs, primary buttons, selected states and confidence marks are ink. The single exception is the focus outline."
+      },
+      {
+        "name": "The Off-the-Art Rule",
+        "section": "colors",
+        "body": "Vermilion never sits over artwork. Marks on thumbnails (\"Mirrored\", landmark counts) are ink on paper with a 1px ink border."
+      },
+      {
+        "name": "The Ink Delta Rule",
+        "section": "colors",
+        "body": "The distance from your angle (Δ) is a fact about the figure, not your angle, so it is set in ink (bold ink in the viewer, secondary ink on cards), never vermilion."
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "section": "typography",
+        "body": "Every number that changes as the learner moves (readouts, counts, captions, tolerances, Δ, pixel sizes) uses tabular numerals so columns do not jitter."
+      },
+      {
+        "name": "The Sentence-Case Rule",
+        "section": "typography",
+        "body": "Labels and headings are sentence case at natural tracking. The condensed face supplies the plate voice; no uppercase tracking."
+      },
+      {
+        "name": "The Printed-Flat Rule",
+        "section": "elevation",
+        "body": "Nothing floats. Separate with a rule or a change of ground, never a shadow or blur."
+      }
+    ],
+    "dos": [
+      "Do reserve vermilion for your angle (readouts, pose thumbs, the head's facing lines, the chart ring and tolerance box) and the focus outline.",
+      "Do separate panels with 1.5px ink rules and keep every corner square (0px).",
+      "Do encode confidence by fill (solid high, hatched medium, dotted low) and show the legend wherever the fill appears.",
+      "Do caption every reference as a figure: \"Fig. N\", the mini head with its nose dot, and Y/P/R in tabular condensed type.",
+      "Do set Δ and all other figure facts in ink.",
+      "Do put margin notes in note type next to the thing they explain.",
+      "Do give any replacement head model the same palette roles (ink construction, rule-grey guides, vermilion facing lines, raised-paper shell, flat fills).",
+      "Do label the theme toggle with the action it performs, and keep dev-only controls a visible step quieter than the learner's actions.",
+      "Do keep text on the tint in tint ink, and keep rule grey for marks only."
+    ],
+    "donts": [
+      "Don't put vermilion over artwork, on primary buttons, on selected states or on confidence marks.",
+      "Don't use colour to encode confidence or quality.",
+      "Don't add shadows, blurs, gradients or rounded corners.",
+      "Don't add paper texture, grain or halftone as decoration; hatching and dotting are reserved for the confidence encoding.",
+      "Don't set text in rule grey.",
+      "Don't float filter chips or controls over the artwork; settings live in the rail (or the narrow-screen sheet).",
+      "Don't apply this system to the Pose checker, which is a separate private tool with its own look."
+    ]
+  }
+}

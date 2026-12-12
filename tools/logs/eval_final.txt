@@ -1,0 +1,87 @@
+
+=== human: 80 faces ===
+ all (80)
+  solver (current)               n=  76 no-pose   4  mean  14.4  median   6.6  >15:  30%  >30:  13%
+  solver, pitch -3               n=  76 no-pose   4  mean  14.4  median   5.7  >15:  29%  >30:  12%
+  network                        n=  80 no-pose   0  mean  13.3  median  13.0  >15:  36%  >30:   2%
+  combined                       n=  80 no-pose   0  mean  10.4  median   7.4  >15:  26%  >30:   2%
+ random queue (64)
+  solver (current)               n=  61 no-pose   3  mean  10.2  median   6.2  >15:  20%  >30:   7%
+  solver, pitch -3               n=  61 no-pose   3  mean  10.1  median   4.7  >15:  20%  >30:   5%
+  network                        n=  64 no-pose   0  mean  12.4  median  11.0  >15:  30%  >30:   2%
+  combined                       n=  64 no-pose   0  mean   9.1  median   6.5  >15:  19%  >30:   2%
+ edited by human (55)
+  solver (current)               n=  51 no-pose   4  mean  20.8  median  11.7  >15:  43%  >30:  20%
+  solver, pitch -3               n=  51 no-pose   4  mean  19.6  median  11.2  >15:  41%  >30:  18%
+  network                        n=  55 no-pose   0  mean  14.3  median  14.2  >15:  44%  >30:   4%
+  combined                       n=  55 no-pose   0  mean  12.7  median  10.7  >15:  36%  >30:   4%
+
+=== render-heldout: 207 faces ===
+ all (207)
+  solver (current)               n= 179 no-pose  28  mean  14.3  median   7.6  >15:  25%  >30:   6%
+  solver, pitch -3               n= 179 no-pose  28  mean  13.7  median   7.8  >15:  22%  >30:   6%
+  network                        n= 207 no-pose   0  mean   5.5  median   4.6  >15:   1%  >30:   0%
+  combined                       n= 207 no-pose   0  mean   6.1  median   5.6  >15:   3%  >30:   0%
+ |yaw|<=45 & |pitch|<=30 (97)
+  solver (current)               n=  97 no-pose   0  mean   6.5  median   6.1  >15:   4%  >30:   0%
+  solver, pitch -3               n=  97 no-pose   0  mean   5.9  median   5.7  >15:   2%  >30:   0%
+  network                        n=  97 no-pose   0  mean   5.2  median   3.9  >15:   2%  >30:   0%
+  combined                       n=  97 no-pose   0  mean   4.8  median   4.4  >15:   2%  >30:   0%
+ |yaw| 46-69 (32)
+  solver (current)               n=  30 no-pose   2  mean  19.0  median  14.4  >15:  47%  >30:  10%
+  solver, pitch -3               n=  30 no-pose   2  mean  18.0  median  12.8  >15:  47%  >30:   7%
+  network                        n=  32 no-pose   0  mean   6.0  median   5.7  >15:   0%  >30:   0%
+  combined                       n=  32 no-pose   0  mean   8.2  median   7.8  >15:   3%  >30:   0%
+ |yaw|>=70 (29)
+  solver (current)               n=  20 no-pose   9  mean  25.1  median  17.8  >15:  65%  >30:  15%
+  solver, pitch -3               n=  20 no-pose   9  mean  24.4  median  17.5  >15:  65%  >30:  15%
+  network                        n=  29 no-pose   0  mean   5.7  median   5.9  >15:   0%  >30:   0%
+  combined                       n=  29 no-pose   0  mean   7.8  median   7.9  >15:   7%  >30:   0%
+ |pitch|>30 (60)
+  solver (current)               n=  41 no-pose  19  mean  26.9  median  13.7  >15:  44%  >30:  20%
+  solver, pitch -3               n=  41 no-pose  19  mean  26.2  median  11.9  >15:  34%  >30:  17%
+  network                        n=  60 no-pose   0  mean   5.9  median   5.6  >15:   2%  >30:   0%
+  combined                       n=  60 no-pose   0  mean   6.7  median   6.2  >15:   3%  >30:   0%
+
+=== render-seen: 1041 faces ===
+ all (1041)
+  solver (current)               n= 905 no-pose 136  mean  12.0  median   6.8  >15:  14%  >30:   6%
+  solver, pitch -3               n= 905 no-pose 136  mean  10.9  median   5.5  >15:  12%  >30:   6%
+  network                        n=1041 no-pose   0  mean   5.6  median   4.5  >15:   3%  >30:   0%
+  combined                       n=1041 no-pose   0  mean   5.1  median   4.1  >15:   2%  >30:   0%
+ |yaw|<=45 & |pitch|<=30 (538)
+  solver (current)               n= 534 no-pose   4  mean   6.4  median   5.3  >15:   3%  >30:   1%
+  solver, pitch -3               n= 534 no-pose   4  mean   5.0  median   4.1  >15:   2%  >30:   1%
+  network                        n= 538 no-pose   0  mean   5.6  median   4.0  >15:   5%  >30:   0%
+  combined                       n= 538 no-pose   0  mean   4.0  median   3.2  >15:   2%  >30:   0%
+ |yaw| 46-69 (134)
+  solver (current)               n= 118 no-pose  16  mean  10.2  median   9.0  >15:  16%  >30:   2%
+  solver, pitch -3               n= 118 no-pose  16  mean   9.2  median   7.9  >15:  11%  >30:   2%
+  network                        n= 134 no-pose   0  mean   4.7  median   4.0  >15:   1%  >30:   0%
+  combined                       n= 134 no-pose   0  mean   6.0  median   5.5  >15:   1%  >30:   0%
+ |yaw|>=70 (124)
+  solver (current)               n=  67 no-pose  57  mean  31.3  median  25.8  >15:  67%  >30:  36%
+  solver, pitch -3               n=  67 no-pose  57  mean  31.1  median  25.5  >15:  63%  >30:  36%
+  network                        n= 124 no-pose   0  mean   6.5  median   5.5  >15:   5%  >30:   0%
+  combined                       n= 124 no-pose   0  mean   7.1  median   6.0  >15:   6%  >30:   0%
+ |pitch|>30 (300)
+  solver (current)               n= 213 no-pose  87  mean  21.3  median   9.5  >15:  27%  >30:  14%
+  solver, pitch -3               n= 213 no-pose  87  mean  20.8  median   9.5  >15:  25%  >30:  15%
+  network                        n= 300 no-pose   0  mean   6.2  median   5.3  >15:   3%  >30:   0%
+  combined                       n= 300 no-pose   0  mean   6.5  median   5.9  >15:   4%  >30:   0%
+
+=== Does confidence rank error? (combined estimate) ===
+ human: sources {np.str_('both'): np.int64(61), np.str_('network'): np.int64(19)}
+  high  >=80                     n=  12  mean   6.5  median   3.8  >15:   8%  >30:   0%
+  medium 60-79                   n=  47  mean   8.6  median   6.5  >15:  19%  >30:   0%
+  low   <60                      n=  21  mean  16.6  median  16.4  >15:  52%  >30:  10%
+  OLD high  >=80                 n=  17  mean   6.9  median   5.4  >15:   6%  >30:   0%
+  OLD medium 60-79               n=  37  mean   9.8  median   5.9  >15:  24%  >30:  11%
+  OLD low   <60                  n=  22  mean  28.1  median  19.0  >15:  59%  >30:  27%
+ render-heldout: sources {np.str_('both'): np.int64(156), np.str_('network'): np.int64(51)}
+  high  >=80                     n=  74  mean   4.2  median   4.2  >15:   0%  >30:   0%
+  medium 60-79                   n=  89  mean   6.9  median   6.4  >15:   2%  >30:   0%
+  low   <60                      n=  44  mean   7.8  median   7.0  >15:  11%  >30:   0%
+  OLD high  >=80                 n=  79  mean   5.6  median   5.7  >15:   0%  >30:   0%
+  OLD medium 60-79               n=  46  mean  10.2  median   9.8  >15:  17%  >30:   0%
+  OLD low   <60                  n=  54  mean  30.7  median  18.3  >15:  69%  >30:  20%

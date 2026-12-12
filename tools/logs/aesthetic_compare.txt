@@ -1,0 +1,17 @@
+﻿33,413 faces scored
+
+overall: 189 rated faces (83 good, 80 acceptable, 26 poor)
+  signal                              rho  pairs   mean by rating (good / acceptable / poor)
+  anime_aesthetic, whole image      -0.02    49%   1.97 / 2.01 / 2.04
+  anime_aesthetic, head crop        -0.19    41%   2.29 / 2.38 / 3.14
+  waifu_scorer, whole image          0.16    58%   6.24 / 5.75 / 5.06
+  waifu_scorer, head crop            0.16    58%   6.36 / 6.07 / 4.81
+  edge score (current)               0.20    60%   17.99 / 17.91 / 12.93
+  danbooru score                    -0.01    50%   15.16 / 18.21 / 14.71   (n=62)
+  danbooru favourites               -0.06    47%   14.39 / 18.71 / 16.43   (n=62)
+
+construction: 83 rated faces scored, all the same rating; skipped
+
+proportions: 83 rated faces scored, all the same rating; skipped
+
+rho: Spearman rank correlation with the rating. pairs: how often the signal orders two differently rated faces the same way you did (50% = chance).

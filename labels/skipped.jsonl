@@ -1,0 +1,18 @@
+{"source": {"key": "6567612_1", "id": 6567612, "face": 1, "mode": "hard", "reasons": ["ambiguous", "fit error 0.15", "2D check off by 170°", "rare angle"]}, "note": ""}
+{"source": {"key": "8349158_2", "id": 8349158, "face": 2, "mode": "random", "reasons": ["no pose"]}, "note": ""}
+{"source": {"key": "5883691_0", "id": 5883691, "face": 0, "mode": "random", "reasons": ["no pose"]}, "note": ""}
+{"source": {"key": "5924682_0", "id": 5924682, "face": 0, "mode": "random", "reasons": ["2D check off by 160°"]}, "note": ""}
+{"source": {"key": "3464840_0", "id": 3464840, "face": 0, "mode": "random", "reasons": []}, "note": ""}
+{"source": {"key": "5413732_0", "id": 5413732, "face": 0, "mode": "random", "reasons": ["fit error 0.13"]}, "note": ""}
+{"source": {"key": "5963545_2", "id": 5963545, "face": 2, "mode": "random", "reasons": ["no pose"]}, "note": ""}
+{"source": {"key": "7591031_0", "id": 7591031, "face": 0, "mode": "random", "reasons": ["fit error 0.22"]}, "note": ""}
+{"source": {"key": "6034398_0", "id": 6034398, "face": 0, "mode": "random", "reasons": ["fit error 0.15"]}, "note": ""}
+{"source": {"key": "5587304_0", "id": 5587304, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "Competing poses", "Yaw checks differ by 128°", "Weak face detection", "high detail"]}, "note": ""}
+{"source": {"key": "5975330_0", "id": 5975330, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "9 landmarks", "Poor template fit", "Yaw checks differ by 35°", "Weak face detection", "high detail"]}, "note": ""}
+{"source": {"rotation": 0, "key": "5909333_0", "id": 5909333, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "Competing poses", "Yaw checks differ by 41°", "high detail"]}, "note": ""}
+{"source": {"rotation": 0, "key": "4792081_0", "id": 4792081, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "6 landmarks", "Poor template fit", "high detail"]}, "note": ""}
+{"source": {"rotation": 0, "key": "5323187_0", "id": 5323187, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "7 landmarks", "Poor template fit", "Weak face detection", "high detail"]}, "note": ""}
+{"source": {"rotation": 0, "key": "8089549_0", "id": 8089549, "face": 0, "mode": "hard", "reasons": ["fit error 0.23", "2D check off by 55°", "rare angle"]}, "note": ""}
+{"source": {"rotation": 0, "key": "5406213_0", "id": 5406213, "face": 0, "mode": "hard", "reasons": ["fit error 0.17", "2D check off by 52°", "rare angle"]}, "note": ""}
+{"source": {"rotation": 0, "key": "1123582_0", "id": 1123582, "face": 0, "mode": "clear", "reasons": ["Low pose confidence", "Solver and network differ by 177°", "Poor template fit", "Yaw checks differ by 178°", "Mirror check differs by 29°", "Weak face detection", "high detail"]}, "note": ""}
+{"source": {"rotation": 0, "key": "3185103_1", "id": 3185103, "face": 1, "mode": "clear", "reasons": ["Low pose confidence", "Solver and network differ by 56°", "Poor template fit", "Yaw checks differ by 16°", "Mirror check differs by 29°", "high detail"]}, "note": ""}

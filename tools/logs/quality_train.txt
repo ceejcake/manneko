@@ -1,0 +1,6 @@
+target           n  model rho edge rho  model pairs edge pairs
+overall         49      0.39    0.26          71%        64%   lambda=0.0316228
+construction    29  every rating is the same score; needs some lower ones to learn from
+proportions     29  every rating is the same score; needs some lower ones to learn from
+
+Under ~200 ratings per target these scores move a lot between runs of rating. rho is Spearman rank correlation; pairs is how often the score orders two differently rated faces correctly.

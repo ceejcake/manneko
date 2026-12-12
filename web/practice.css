@@ -1,0 +1,37 @@
+/* Practice: opened / saved marks, the rail block, and the timed-session strip in the viewer.
+   Uses the tokens and components from browse.css (paper, ink, rule, .btn, .mark, .section). */
+
+.practice-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.practice #practice-start { width: 100%; }
+.practice .note .btn.quiet { padding: 0; }
+
+.card.seen .thumb img { opacity: .5; }
+.card.seen:hover .thumb img, .card.seen:focus-visible .thumb img { opacity: 1; }
+.mark.opened { top: 6px; left: 6px; }
+.mark.saved { top: 6px; right: 6px; background: var(--ink); color: var(--paper); }
+
+#viewer-save[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+#viewer-stage { position: relative; }
+#practice-hud {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap;
+  padding: 10px 14px 8px;
+  background: var(--paper); color: var(--ink);
+  border-bottom: var(--rule) solid var(--ink);
+}
+#practice-hud[hidden] { display: none; }
+#practice-text {
+  font: 700 17px/1.2 var(--face-label); font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.practice-meter { flex: 1 0 100%; height: 5px; background: var(--art); }
+.practice-meter i { display: block; height: 100%; width: 100%; background: var(--spot); transition: width .2s linear; }
+#practice-hud.done .practice-meter { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .practice-meter i { transition: none; }
+}
+
+/* Viewer: the Straighten toggle reads as on when pressed. */
+.tool[aria-pressed="true"] { background: var(--ink); color: var(--paper); }

@@ -1,0 +1,289 @@
+---
+name: Head Angle References
+description: A two-colour instruction plate for studying anime heads by angle. Black ink, one vermilion spot, and every reference a numbered figure.
+colors:
+  plate-paper: "#EDEDEA"
+  paper-raised: "#F8F8F6"
+  plate-ink: "#1B1B1B"
+  ink-secondary: "#53514C"
+  ink-rule: "#8A8780"
+  vermilion-spot: "#CF3A1F"
+  vermilion-tint: "#F3D8CE"
+  tint-ink: "#5C392F"
+  art-ground: "#D9D9D5"
+  stage-ground: "#CBCBC6"
+  scrim: "rgb(27 27 27 / .55)"
+  dark-plate-paper: "#151413"
+  dark-paper-raised: "#1E1C1A"
+  dark-plate-ink: "#ECE9E1"
+  dark-ink-secondary: "#B3AEA4"
+  dark-ink-rule: "#6A665F"
+  dark-vermilion-spot: "#FF6A4A"
+  dark-vermilion-tint: "#2C1914"
+  dark-tint-ink: "#D2B8AE"
+  dark-art-ground: "#262422"
+  dark-stage-ground: "#0E0D0C"
+  dark-scrim: "rgb(0 0 0 / .7)"
+typography:
+  display:
+    fontFamily: "Archivo Narrow, Arial Narrow, sans-serif"
+    fontSize: "34px"
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: "-0.005em"
+    fontFeature: "tnum"
+  headline:
+    fontFamily: "Archivo Narrow, Arial Narrow, sans-serif"
+    fontSize: "19px"
+    fontWeight: 700
+    lineHeight: 1.15
+  title:
+    fontFamily: "Archivo Narrow, Arial Narrow, sans-serif"
+    fontSize: "15px"
+    fontWeight: 700
+    lineHeight: 1
+  body:
+    fontFamily: "Libre Franklin, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.45
+  label:
+    fontFamily: "Archivo Narrow, Arial Narrow, sans-serif"
+    fontSize: "13px"
+    fontWeight: 600
+    lineHeight: 1
+    fontFeature: "tnum"
+  ui:
+    fontFamily: "Libre Franklin, system-ui, sans-serif"
+    fontSize: "13.5px"
+    fontWeight: 600
+  note:
+    fontFamily: "Libre Franklin, system-ui, sans-serif"
+    fontSize: "12.5px"
+    fontWeight: 400
+    lineHeight: 1.5
+rounded:
+  none: "0px"
+spacing:
+  hair: "4px"
+  tight: "6px"
+  sm: "8px"
+  md: "10px"
+  lg: "14px"
+  section: "18px"
+  gutter: "20px"
+  results: "24px"
+  figure-row: "28px"
+components:
+  button:
+    backgroundColor: "{colors.plate-paper}"
+    textColor: "{colors.plate-ink}"
+    typography: "{typography.ui}"
+    rounded: "{rounded.none}"
+    padding: "0 14px"
+    height: "36px"
+  button-hover:
+    backgroundColor: "{colors.plate-ink}"
+    textColor: "{colors.plate-paper}"
+  button-primary:
+    backgroundColor: "{colors.plate-ink}"
+    textColor: "{colors.plate-paper}"
+    typography: "{typography.ui}"
+    rounded: "{rounded.none}"
+    padding: "0 14px"
+    height: "36px"
+  button-primary-hover:
+    backgroundColor: "{colors.plate-paper}"
+    textColor: "{colors.plate-ink}"
+  button-quiet:
+    textColor: "{colors.plate-ink}"
+    padding: "2px 0"
+  button-dev:
+    textColor: "{colors.ink-secondary}"
+    rounded: "{rounded.none}"
+    padding: "0 10px"
+    height: "28px"
+  input-field:
+    backgroundColor: "{colors.paper-raised}"
+    textColor: "{colors.plate-ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.none}"
+    padding: "0 10px"
+    height: "36px"
+  readout-cell:
+    backgroundColor: "{colors.plate-paper}"
+    textColor: "{colors.vermilion-spot}"
+    padding: "8px 10px 10px"
+  settings-rail:
+    backgroundColor: "{colors.vermilion-tint}"
+    textColor: "{colors.plate-ink}"
+    width: "384px"
+  figure-thumb:
+    backgroundColor: "{colors.art-ground}"
+    rounded: "{rounded.none}"
+  viewer-tool:
+    backgroundColor: "{colors.plate-paper}"
+    textColor: "{colors.plate-ink}"
+    rounded: "{rounded.none}"
+    padding: "0 10px"
+    height: "32px"
+---
+
+# Design System: Head Angle References
+
+## Overview
+
+**Creative North Star: "The Instruction Plate"**
+
+The Reference browser is a printed study plate from a two-colour drawing manual. Black ink and a single vermilion spot sit on neutral plate paper. Every reference is a numbered figure with a caption, and the angle is shown as a drawn construction head, not only as numbers. The artwork carries all the colour on the page; the interface around it is ink, rules and paper.
+
+Density is that of a manual page: compact type, tabular numerals, firm 1.5px rules dividing panels, and no ornament that does not carry information. Where a pattern appears (hatching, dotting), it is an encoding. Dark mode is the reversed plate: an ink ground, paper-coloured line, a lifted vermilion and a deep vermilion-brown tint. The system refuses the dark gallery with filter chips floating over the art.
+
+The system is recorded from the shipped Reference browser (`web/browse.html`, `web/browse.css`, `web/browse.js`). The Pose checker (`web/index.html`, `web/style.css`) is a separate private labelling tool that keeps its older dark look; it is outside this system and none of these rules apply to it.
+
+**Key Characteristics:**
+- Two inks only: plate ink and one vermilion spot, with a pale vermilion tint for the settings rail.
+- Vermilion means "your angle" and nothing else (plus the keyboard focus ring).
+- Confidence is encoded by fill: solid, hatched, dotted. Never by colour.
+- 1.5px ink rules, square corners everywhere, no shadows.
+- Condensed gothic for figures, readouts and headings; a plain sans for UI.
+- References are captioned figures: "Fig. N", a mini construction head, and the Y/P/R values.
+
+## Colors
+
+A two-colour print palette: near-black ink and one vermilion on warm-neutral paper, reversed for dark mode.
+
+### Primary
+- **Plate Vermilion** (light `vermilion-spot`, dark `dark-vermilion-spot`): the learner's angle. Used for the Y/P/R readout numerals, the pose slider thumbs, the construction lines on the 3D head that say where it faces (centre line, eye line, brow, ticks, nose), and the coverage chart's ring and dashed tolerance box on the learner's cell. Also the 2px keyboard focus outline.
+
+### Secondary
+- **Vermilion Tint** (light `vermilion-tint`, dark `dark-vermilion-tint`): a pale screen of the spot that fills the settings rail and the narrow-screen settings sheet. It is a ground, not a signal.
+- **Tint Ink** (light `tint-ink`, dark `dark-tint-ink`): secondary text set on the tint (notes, field labels, the Dev tools heading), where plain secondary ink would lose contrast.
+
+### Neutral
+- **Plate Paper** (`plate-paper` / `dark-plate-paper`): the page, button faces, chart and head-view grounds.
+- **Raised Paper** (`paper-raised` / `dark-paper-raised`): input and select faces, the empty-state panel, the 3D head shell and eyes.
+- **Plate Ink** (`plate-ink` / `dark-plate-ink`): text, every rule and border, solid confidence fill, primary button face.
+- **Secondary Ink** (`ink-secondary` / `dark-ink-secondary`): secondary text on paper (summaries, bylines, chart axis labels).
+- **Rule Grey** (`ink-rule` / `dark-ink-rule`): hairline marks only. Chart axes, empty-cell dots, the dashed logo slot, the dev divider, head grid lines. Never text.
+- **Art Ground** (`art-ground` / `dark-art-ground`): behind thumbnails while they load.
+- **Stage Ground** (`stage-ground` / `dark-stage-ground`): behind the image in the viewer.
+- **Scrim** (`scrim` / `dark-scrim`): the viewer dialog backdrop.
+
+### Named Rules
+**The Your-Angle Rule.** Full vermilion marks the learner's chosen angle and nothing else: readouts, pose slider thumbs, the head's facing lines, the chart's circle and tolerance box on the learner's cell. Tolerance slider thumbs, primary buttons, selected states and confidence marks are ink. The single exception is the focus outline.
+
+**The Off-the-Art Rule.** Vermilion never sits over artwork. Marks on thumbnails ("Mirrored", landmark counts) are ink on paper with a 1px ink border.
+
+**The Ink Delta Rule.** The distance from your angle (Δ) is a fact about the figure, not your angle, so it is set in ink (bold ink in the viewer, secondary ink on cards), never vermilion.
+
+## Typography
+
+**Display / Label Font:** Archivo Narrow (with Arial Narrow, sans-serif), weights 400–700, bundled as WOFF2 in `web/fonts`.
+**Body / UI Font:** Libre Franklin (with system-ui, sans-serif), variable 100–900, bundled as WOFF2 in `web/fonts`.
+
+**Character:** a condensed gothic for figure numbers, readouts and plate headings, like the captions of a technical manual, against a sober grotesque for controls and prose. Both are bundled locally so the portable folder renders the same offline.
+
+### Hierarchy
+- **Display** (Archivo Narrow 700, 34px, 1.1, tabular): the result count headline ("Figures 1–120 of 4,707") and the Y/P/R readout numerals (34px/1.05, in vermilion). Drops to 26px and 24px on narrow screens. The viewer's angle readout uses 28px.
+- **Headline** (Archivo Narrow 700, 19px, 1.15): the coverage chart title and the collapsible section summaries (Range, Filters, Sort). Brand title 21px/1; empty-state heading 22px.
+- **Title** (Archivo Narrow 700, 15px, 1): "Fig. N" on figure captions; the tolerance outputs use 600 15px.
+- **Body** (Libre Franklin 400, 14px, 1.45): base text, inputs and selects. Empty-state prose capped at 62ch.
+- **Label** (Archivo Narrow 600, 13px, tabular): readout cell labels and the Y/P/R caption values; thumbnail marks at 12px.
+- **UI** (Libre Franklin 600, 13.5px): button text; 13px for the theme toggle and narrow-screen "All settings", 12.5px for viewer tools.
+- **Note** (Libre Franklin 400, 12.5px, 1.5): margin notes beside what they explain (head hint, chart legend, coverage count).
+
+### Named Rules
+**The Tabular Figures Rule.** Every number that changes as the learner moves (readouts, counts, captions, tolerances, Δ, pixel sizes) uses tabular numerals so columns do not jitter.
+
+**The Sentence-Case Rule.** Labels and headings are sentence case at natural tracking. The condensed face supplies the plate voice; no uppercase tracking.
+
+## Layout
+
+A two-panel plate under a 56px masthead. The masthead holds the logo slot and product title on the left and the theme toggle on the right, ruled off by 1.5px ink. Below it, a fixed 384px settings rail on the left (tint ground, 1.5px ink rule on its right) and the results area filling the rest; each scrolls on its own.
+
+The rail runs top to bottom: the 3D head (16:10, in a ruled paper box with the head-style select in its corner), the three Y/P/R readout cells, the coverage chart with its legend and margin note, then collapsible sections Range (which holds the presets), Filters (including search), Sort, and Dev tools. Rail padding is 20px; sections are separated by full-width ink rules with 10px summary padding and 18px under an open section.
+
+Results carry only a count headline, a one-line active-settings summary, and the figure grid: auto-fill columns of at least 180px, 28px row gap and 20px column gap, results padding 24px 32px 40px.
+
+The spacing rhythm is small and stepped (4, 6, 8, 10, 14, 18, 20, 24, 28px). Gaps inside a caption or control are 6–8px; between blocks in the rail, 14–18px.
+
+**Narrow screens (≤900px):** the page scrolls as one column. The rail becomes a sticky top strip: a 92px square head beside the readout cells and an "All settings" button. The chart and settings sections move into a bottom sheet (tint ground, ink rule on top, up to 78vh) that "All settings" opens; while open, the button is inked. The grid becomes two columns (22px by 12px gaps). In the viewer, the stage stacks above the info panel.
+
+## Elevation & Depth
+
+None. The system is flat: no box shadows anywhere. Depth and grouping come from 1.5px ink rules, the tint ground of the rail against the paper of the results, and the scrim behind the viewer dialog. The 3D head is rendered with unlit flat fills so it reads as a drawing, not a shaded volume.
+
+### Named Rules
+**The Printed-Flat Rule.** Nothing floats. Separate with a rule or a change of ground, never a shadow or blur.
+
+## Shapes
+
+Square corners throughout (0px radius): buttons, inputs, selects, cells, thumbnails, the chart, the viewer dialog. Borders are 1.5px solid ink (`--rule`), reduced to 1px only for thumbnail marks and dev-only controls. Dashed lines mean a placeholder or a lesser tier: the dashed logo slot and the dashed divider above the viewer's dev controls. Slider thumbs are 11px squares on a 1.5px hairline track. Section disclosure marks are a drawn plus and minus in rule weight, not glyphs. Circles belong to the construction head: the mini heads, the chart heads and the learner's ring.
+
+## Components
+
+### Buttons
+Printed and plain: a ruled box that inverts on hover.
+- **Shape:** square (0px), 1.5px ink border, 36px tall, 14px side padding, Libre Franklin 600 13.5px.
+- **Default:** paper face, ink text. **Hover:** ink face, paper text (0.15s colour transition).
+- **Primary:** ink face, paper text; hover reverses to paper. Primary is ink, not vermilion.
+- **Quiet:** borderless underlined text (1px underline, 2px on hover), for secondary actions in a row.
+- **Disabled:** 45% opacity, no hover change.
+- **Pressed toggles** (presets, quality options, band table): ink face with paper text via `aria-pressed`.
+- **Theme toggle:** a ruled 34px button with a sun or moon icon, labelled as the action it performs: "Dark mode" in the light theme, "Light mode" in the dark theme.
+
+### Inputs / Fields
+- **Style:** 36px, raised-paper face, 1.5px ink border, 0px radius, 14px body text. Selects draw their own chevron from two gradient strokes. Placeholder in secondary ink.
+- **Focus:** the global 2px vermilion outline at 3px offset.
+- **Checkboxes:** 16px, native, ink accent colour.
+- **Sliders:** a 1.5px ink hairline with an 11px square thumb. Pose sliders use a vermilion thumb; tolerance sliders use an ink thumb. Disabled tolerance rows drop to 45% opacity.
+
+### Readout Cells (signature)
+Three fixed cells (Yaw, Pitch, Roll) in a ruled 3-column box on paper, divided by ink rules. Each holds a condensed 600 13px label in secondary ink, an editable number in vermilion Archivo Narrow 700 34px tabular, and its pose slider. Numbers are signed with a true minus and a degree mark.
+
+### Figure Card (signature)
+A borderless button holding a square ruled thumbnail on the art ground and a caption plate beneath. The caption reads "Fig. N" (title type), then a 20px mini construction head (circle, centre line for yaw, brow line for pitch, rotated by roll, with a filled nose dot while the face points toward the viewer), then the Y/P/R values (label type), with the confidence swatch pushed to the right. A byline row below holds the artist and, at right, Δ from your angle and the face size in px, in secondary ink. Hovering scales the image 3.5% with a 0.5s ease-out; mirrored images are flipped and marked "Mirrored".
+
+### Confidence Fill (encoding)
+Confidence is shown by fill inside a 13px ruled square, and by the fill of the chart heads: **solid ink = high, hatched (45° lines) = medium, dotted = low.** These are data encodings with a legend, never texture or decoration, and they are always ink.
+
+### Coverage Chart (signature)
+A 2:1 ruled canvas on paper titled "Where the drawings are". It draws one small construction head per 15° cell of yaw × pitch, turned to that cell's angle. Head size encodes how many drawings the cell holds (log scale); head fill encodes the cell's usual confidence by the fill rule above. Empty cells are a single rule-grey dot. Thin rule-grey axes cross at 0°; axis labels in secondary ink. The learner's angle is a 2px vermilion ring with a dashed vermilion box showing the tolerance. Clicking or dragging on the chart sets the angle. (The direction contract asked for ink weight to show count; the build uses head size instead, a recorded adaptation.)
+
+### Construction Head (3D)
+The 3D query head takes a palette by role, so the same colouring applies to any head model, including a future anime face model that replaces the Loomis head and sphere. Roles: grid and side guides in rule grey; outline, jaw and features in ink; side planes in secondary ink; the facing lines (centre, eye line, brow, ticks, facing) and the nose in vermilion; shell and eyes in raised paper (85% shell opacity light, 75% dark); unlit flat fills; scene ground plate paper. A replacement model should map its own parts to these roles rather than introduce new colours.
+
+### Collapsible Sections
+Native disclosure rows: a full-width ink rule above, headline type, and a drawn plus (closed) or minus (open) at the right. Range holds the presets as small 28px buttons; Filters holds the search field; Sort follows.
+
+### Dev Tools (quieter tier)
+Dev-only controls are a step below the learner's. In the rail, the Dev tools section uses a UI-weight 14px summary in tint ink instead of headline type, at 13px. In the viewer, dev controls sit under a 1px dashed rule-grey divider, as 28px buttons with a 1px rule-grey border, secondary-ink text and transparent face, hovering to a secondary-ink fill.
+
+### Navigation / Masthead
+A 56px masthead (52px narrow) with a 1.5px ink rule beneath. Top-left is a 36px dashed rule-grey square, a placeholder reserved for the owner's logo, beside the title in Archivo Narrow 700 21px. Top-right is the theme toggle. The first visit follows the system colour scheme; the toggle saves the choice in `localStorage` (`refBrowserTheme`); `?theme=light|dark` overrides both for previews. The theme is applied before first paint.
+
+### Viewer Dialog
+A ruled paper dialog (up to 1120px) over the scrim. Left, a grab-to-pan stage on the stage ground with 32px ruled square tool buttons at bottom right. Right, a 330px info panel: a 40px mini head beside the Y/P/R readout in 28px condensed ink, the Δ line, artist and metadata, the confidence swatch, then actions with the primary button full width.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** reserve vermilion for your angle (readouts, pose thumbs, the head's facing lines, the chart ring and tolerance box) and the focus outline.
+- **Do** separate panels with 1.5px ink rules and keep every corner square (0px).
+- **Do** encode confidence by fill (solid high, hatched medium, dotted low) and show the legend wherever the fill appears.
+- **Do** caption every reference as a figure: "Fig. N", the mini head with its nose dot, and Y/P/R in tabular condensed type.
+- **Do** set Δ and all other figure facts in ink.
+- **Do** put margin notes in note type next to the thing they explain.
+- **Do** give any replacement head model the same palette roles (ink construction, rule-grey guides, vermilion facing lines, raised-paper shell, flat fills).
+- **Do** label the theme toggle with the action it performs, and keep dev-only controls a visible step quieter than the learner's actions.
+- **Do** keep text on the tint in tint ink, and keep rule grey for marks only.
+
+### Don't:
+- **Don't** put vermilion over artwork, on primary buttons, on selected states or on confidence marks.
+- **Don't** use colour to encode confidence or quality.
+- **Don't** add shadows, blurs, gradients or rounded corners.
+- **Don't** add paper texture, grain or halftone as decoration; hatching and dotting are reserved for the confidence encoding.
+- **Don't** set text in rule grey.
+- **Don't** float filter chips or controls over the artwork; settings live in the rail (or the narrow-screen sheet).
+- **Don't** apply this system to the Pose checker, which is a separate private tool with its own look.
