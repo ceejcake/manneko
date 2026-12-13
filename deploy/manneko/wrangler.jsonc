@@ -1,0 +1,21 @@
+// Cloudflare Worker for hyoseong.dev/manneko. Deploy from this folder:
+//   npx wrangler deploy
+// after deploy/manneko/build.py and upload_r2.py (see their docstrings).
+{
+  "name": "manneko",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "hyoseong.dev/manneko", "zone_name": "hyoseong.dev" },
+    { "pattern": "hyoseong.dev/manneko/*", "zone_name": "hyoseong.dev" }
+  ],
+  "workers_dev": false,
+  "assets": {
+    "directory": "../../dist/manneko/site",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "r2_buckets": [
+    { "binding": "IMAGES", "bucket_name": "manneko" }
+  ]
+}
