@@ -15,6 +15,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import sys
@@ -147,10 +148,8 @@ class PoseService:
 
         model, device = self.network
         crops = np.stack([pose_data.cut(img, e["bbox"]) for e in entries])
-        with self._detector_lock:
-            rots, gaps = pose_net.predict(model, crops, device)
-        angles = pose_net.matrix_to_angles_np(rots)
-        for e, net, gap in zip(entries, angles, gaps):
+        rows = []
+        for e in entries:
             solver = e["pose"]
             row = None
             if solver is not None:
@@ -158,7 +157,20 @@ class PoseService:
                            rel_error=solver["rel_error"], ambiguous=solver["ambiguous"],
                            heur_yaw=e["heuristic"]["yaw"] or "", det_score=e["det_score"])
                 e["solver"] = {k: solver[k] for k in AXES}
-            fused = pose_fusion.fuse(row, tuple(float(v) for v in net), float(gap), det_score=e["det_score"])
+            rows.append(row)
+        with self._detector_lock:
+            if USE_V4:
+                import pose_v4
+                angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
+            else:
+                rots, gaps = pose_net.predict(model, crops, device)
+                angles = pose_net.matrix_to_angles_np(rots)
+        for i, (e, row, net, gap) in enumerate(zip(entries, rows, angles, gaps)):
+            solver = e["pose"]
+            if USE_V4:
+                fused = pose_fusion.fuse_v4(row, net, gap, e["det_score"], turns[i], support[i])
+            else:
+                fused = pose_fusion.fuse(row, net, gap, det_score=e["det_score"])
             e["network"] = dict(zip(AXES, (float(v) for v in net)), flip_gap=float(gap))
             e["combined"] = {k: fused[k] for k in ("conf", "source", "gap", "reasons")}
             if solver is None:
@@ -190,7 +202,7 @@ class PoseService:
             "predicted": payload.get("predicted"),
             "template_id": self.template_id,
             # What "predicted" came from: the label starts there, so it leans toward it.
-            "estimator": "solver+network" if self.network is not None else "solver",
+            "estimator": ("solver+network-v4" if USE_V4 else "solver+network") if self.network else "solver",
             "adaptive": self.adaptive,
             "weighted": self.weighted,
             "robust": self.robust,
@@ -223,12 +235,17 @@ def fitted_rows(path):
 
 
 SOLVER_ONLY = False  # --solver-only: ignore data/pose_v2 and use the landmark solver's table
+USE_V4 = False
+
+
+def image_directory(data_dir):
+    return Path(os.environ.get("MANNEKO_IMAGES") or data_dir / "images")
 
 
 def fitted_path(data_dir, enabled):
     """The pose table to read: the combined solver + network table when it exists (fuse_pose.py),
     otherwise the fitted-template solver table."""
-    combined = data_dir / "pose_v2" / "results.csv"
+    combined = data_dir / ("pose_v4" if USE_V4 else "pose_v2") / "results.csv"
     if enabled and not SOLVER_ONLY and combined.exists():
         return combined
     if enabled and (data_dir / "template_fitted.json").exists():
@@ -239,7 +256,7 @@ def modified(path):
     return path.stat().st_mtime_ns if path and path.exists() else None
 
 
-def profile_references(data_dir, poses, rows):
+def profile_references(data_dir, poses, rows, reviewed=None):
     """Side views often hide one eye. Recover them without changing final.csv."""
     seen = {(r["file"], r["face"]) for r in rows}
     extra = []
@@ -251,12 +268,13 @@ def profile_references(data_dir, poses, rows):
             # every strongly turned face it is reasonably sure of.
             if (not 60 <= abs(float(pose["yaw"])) <= 110 or int(pose["conf"]) < 55
                     or float(pose["det_score"]) < .7):
-                continue
+                if not reviewed or (file, face, box) not in reviewed:
+                    continue
         elif (not 70 <= abs(float(pose["yaw"])) <= 90 or float(pose["det_score"]) < .7
                 or float(pose["rel_error"]) > .15 or pose["ambiguous"] != "False" or int(pose["n_points"]) < 6):
             continue
         stem = Path(file).stem
-        if not stem.isdigit() or Path(file).name != file or not (data_dir / "images" / file).is_file():
+        if not stem.isdigit() or Path(file).name != file or not (image_directory(data_dir) / file).is_file():
             continue
         extra.append(dict(id=stem, file=file, face=face, bbox=box, points=int(pose["n_points"])))
         seen.add((file, face))
@@ -367,7 +385,7 @@ class RefLibrary:
         self.csv_path = data_dir / "final.csv"
         self.original = data_dir / "pose/results.csv"
         self.review_path = LABEL_DIR / "reference_reviews.jsonl"
-        self.image_dir = data_dir / "images"
+        self.image_dir = image_directory(data_dir)
         self.thumb_dir = data_dir / "thumbs"
         self._lock = threading.Lock()
         self._mtime = None
@@ -380,6 +398,10 @@ class RefLibrary:
             return []
         mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
                                      self.data_dir / "post_tags.csv")))
+        if USE_V4:
+            labels = self.review_path.with_name("labels.jsonl")
+            baseline = self.data_dir / "pose_v2/results.csv"
+            mtime += (modified(labels), modified(baseline))
         with self._lock:
             if mtime != self._mtime:
                 with open(self.csv_path, encoding="utf-8") as fh:
@@ -388,7 +410,20 @@ class RefLibrary:
                 original = fitted_rows(self.original)
                 details = detail_index(self.data_dir)
                 post_tags = post_tag_index(self.data_dir)
-                rows.extend(profile_references(self.data_dir, poses, rows))
+                reviewed = set()
+                if USE_V4:
+                    # Keep corrected v2 profiles even if v4 confidence falls below the cutoff.
+                    edits = {}
+                    for label in LabelQueue._read_jsonl(labels):
+                        src = label.get("source") or {}
+                        if src.get("mode") in ("clear", "uncertain", "hard", "direct") and valid_angles(label.get("label")):
+                            edits[src.get("key")] = (src.get("id"), label.get("bbox"))
+                    for r in profile_references(self.data_dir, fitted_rows(baseline), rows):
+                        key = r["id"] + "_" + r["face"]
+                        image_id, box = edits.get(key, (None, None))
+                        if image_id == int(r["id"]) and same_face(box, list(map(float, r["bbox"].split()))):
+                            reviewed.add((r["file"], r["face"], r["bbox"]))
+                rows.extend(profile_references(self.data_dir, poses, rows, reviewed))
                 refs, by_key = [], {}
                 for r in rows:
                     try:
@@ -521,6 +556,29 @@ class RefLibrary:
         return buf.tobytes()
 
 
+def balanced_review(ordered):
+    """Interleave difficult angle groups, preferring different artists within each."""
+    counts, artists = Counter(), Counter()
+    ranked = []
+    for i, r in enumerate(ordered):
+        if abs(r["pitch"]) >= 25:
+            group = "up" if r["pitch"] > 0 else "down"
+        elif abs(r["roll"]) >= 35:
+            group = "roll"
+        elif abs(r["yaw"]) >= 60:
+            group = "profile"
+        else:
+            group = "other"
+        artist = r.get("artist") or r["id"]
+        ranked.append((artists[group, artist], i, group, r))
+        artists[group, artist] += 1
+    result = []
+    for _, i, group, r in sorted(ranked):
+        result.append((counts[group], i, r))
+        counts[group] += 1
+    return [r for _, _, r in sorted(result)]
+
+
 class LabelQueue:
     """Dataset faces to label next, for the pose checker's queue mode.
 
@@ -540,7 +598,7 @@ class LabelQueue:
         self.library.review_path = label_dir / "reference_reviews.jsonl"
         self.results_path = data_dir / "pose" / "results.csv"
         self.selection_path = data_dir / "selection.csv"
-        self.image_dir = data_dir / "images"
+        self.image_dir = image_directory(data_dir)
         self.labels_path = label_dir / "labels.jsonl"
         self.skips_path = label_dir / "skipped.jsonl"
         self._lock = threading.Lock()
@@ -768,9 +826,16 @@ class LabelQueue:
                 eligible = [r for r in self.library.refs() if r["confidence"] < 60
                             and r["key"] in faces and r["key"] not in done
                             and (mode != "clear" or r["detail"] in ("medium", "high"))]
+                if USE_V4 and mode == "clear":
+                    ratings = self.quality_ratings()
+                    eligible = [r for r in eligible if ratings.get(r["key"]) != "poor"
+                                and same_face(r["bbox"], faces[r["key"]]["bbox"])]
                 review_count = len(eligible)
                 picks = []
-                for r in sorted(eligible, key=lambda r: (r["confidence"], r["key"]))[:n]:
+                ordered = sorted(eligible, key=lambda r: (r["confidence"], r["key"]))
+                if USE_V4 and mode == "clear":
+                    ordered = balanced_review(ordered)
+                for r in ordered[:n]:
                     reasons = ["Low pose confidence", *r["reasons"], r["detail"] + " detail"]
                     picks.append(dict(faces[r["key"]], reasons=reasons))
             elif mode == "random":
@@ -935,14 +1000,18 @@ def load_network(device: str):
 
     The checker works without it: estimates then come from the landmark solver alone.
     """
-    path = ROOT / "models" / "pose_net" / "pose_net.pt"
+    name = "pose_net"
+    if USE_V4:
+        from pose_v4 import CHECKPOINT
+        name = CHECKPOINT
+    path = ROOT / "models" / "pose_net" / (name + ".pt")
     if not path.exists():
         print(f"Pose network not found ({path}); live estimates use the landmark solver alone.", flush=True)
         return None
     try:
         import pose_net
         print(f"Loading pose network on {device} ...", flush=True)
-        return pose_net.load_model("pose_net", device), device
+        return pose_net.load_model(name, device), device
     except Exception as err:  # missing timm, unreadable checkpoint: keep the checker usable
         print(f"Pose network unavailable ({err}); live estimates use the landmark solver alone.", flush=True)
         return None
@@ -954,6 +1023,7 @@ def main() -> None:
     ap.add_argument("--robust", action="store_true", help="reduce influence of inconsistent landmarks")
     ap.add_argument("--weighted", action="store_true", help="refine live poses with landmark confidence")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--v4", action="store_true", help="use the separate v4 library and live estimator")
     ap.add_argument("--solver-only", action="store_true",
                     help="browser angles from the landmark solver alone (ignore data/pose_v2)")
     ap.add_argument("--no-network", action="store_true",
@@ -974,8 +1044,13 @@ def main() -> None:
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
-    global SOLVER_ONLY
+    global SOLVER_ONLY, USE_V4
     SOLVER_ONLY = args.solver_only
+    USE_V4 = args.v4
+    if USE_V4 and (SOLVER_ONLY or args.original or args.template):
+        ap.error("--v4 requires the fitted template and combined poses")
+    if USE_V4 and not (args.data / "pose_v4/results.csv").is_file():
+        ap.error("Run python pose_v4.py before starting --v4")
 
     template = dict(ep.DEFAULT_TEMPLATE)
     fitted = not args.original and args.template is None
@@ -988,7 +1063,6 @@ def main() -> None:
     if not args.no_detector:
         # Use the bundled detector weights without the launchers' environment variables,
         # so plain "python app.py" works the same as the .bat files.
-        import os
         if (ROOT / "hf_cache" / "hub").is_dir():
             os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "hf_cache" / "hub"))
             os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -1017,7 +1091,7 @@ def main() -> None:
     print(f"Reference browser:  {url}browse.html  ({len(library.refs())} references in {library.csv_path})",
           flush=True)
     print("Ctrl+C to stop", flush=True)
-    if args.no_detector:
+    if args.no_detector or USE_V4:
         url += "browse.html"
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, (url,)).start()

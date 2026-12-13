@@ -1,6 +1,6 @@
 """Score the solver, the pose network and their combination on data neither was fitted to.
 
-  * human labels (labels/labels.jsonl)        real drawings, 80 faces, never trained on
+  * human labels (labels/labels.jsonl)        real drawings, never trained on
   * grid renders of held-out 3D models        exact angles, characters the network never saw
   * grid renders of the training 3D models    exact angles, seen characters (reported apart)
 
@@ -34,30 +34,42 @@ def solver_row(kp, shape):
                 ambiguous=p["ambiguous"], heur_yaw="" if hy is None else hy, det_score=1.0)
 
 
-def collect(model, device):
+def predictions(model, device, crops, solvers, v4):
+    if v4:
+        import pose_v4
+        net, gaps, turns, support = pose_v4.predict(model, crops, device, solvers)
+        return [(n, float(g), dict(turns=int(t), view_gap=float(d)))
+                for n, g, t, d in zip(net, gaps, turns, support)]
+    rots, gaps = pn.predict(model, crops, device)
+    return [(n, float(g), {}) for n, g in zip(pn.matrix_to_angles_np(rots), gaps)]
+
+
+def collect(model, device, v4=False, landmarks=None):
     """[(group, truth, solver_row, net_angles, flip_gap, meta)]"""
     out = []
-    labels = pl.load_labels()
+    labels = pl.load_labels(landmarks)
     crops, items = pn.load_human()
-    rots, gaps = pn.predict(model, crops, device)
-    net = pn.matrix_to_angles_np(rots)
-    by_key = {it["key"]: (net[i], gaps[i]) for i, it in enumerate(items)}
-    for it in labels:
-        n, g = by_key[it["key"]]
-        out.append(("human", it["truth"], solver_row(it["kps"][0], it["shape"]), n, float(g),
-                    dict(edited=it["edited"], mode=it["mode"], key=it["key"])))
+    by_key = {it["key"]: it for it in labels}
+    if len(items) != len(labels) or any(it["truth"] != by_key.get(it["key"], {}).get("truth") for it in items):
+        raise ValueError("Refresh both caches with pose_data.py labels and landmark_cache.py labels")
+    solvers = [solver_row(by_key[it["key"]]["kps"][0], by_key[it["key"]]["shape"]) for it in items]
+    results = predictions(model, device, crops, solvers, v4)
+    for it, s, (n, g, meta) in zip(items, solvers, results, strict=True):
+        out.append(("human", it["truth"], s, n, g,
+                    dict(edited=it["edited"], mode=it["mode"], key=it["key"], **meta)))
     for path in sorted((ROOT / "data/crops").glob("grid_*.npz")):
         name = path.stem[5:]
         if name == "Seed-san":
             continue     # its grid render is mis-framed (no eye bones); synthetic set is fine
         z = np.load(path)
         lm = np.load(ROOT / "data/renders" / name / "landmarks_tta.npz")
-        rots, gaps = pn.predict(model, z["crops"], device)
-        net = pn.matrix_to_angles_np(rots)
+        if not np.array_equal(z["files"], lm["image"]) or not np.allclose(z["angles"], lm["truth"]):
+            raise ValueError(f"Grid crop and landmark order differ for {name}")
+        solvers = [solver_row(k[0], tuple(shape)) for k, shape in zip(lm["kps"], lm["shape"])]
+        results = predictions(model, device, z["crops"], solvers, v4)
         group = "render-heldout" if name in pn.HOLDOUT_MODELS else "render-seen"
-        for i in range(len(net)):
-            out.append((group, list(z["angles"][i]), solver_row(lm["kps"][i, 0], tuple(lm["shape"][i])), net[i],
-                        float(gaps[i]), dict(set=name)))
+        for angles, s, (n, g, meta) in zip(z["angles"], solvers, results, strict=True):
+            out.append((group, list(angles), s, n, g, dict(set=name, **meta)))
     return out
 
 
@@ -72,12 +84,23 @@ def line(name, geo, total=None):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--name", default="v1")
+    ap.add_argument("--name")
+    ap.add_argument("--landmarks", type=Path, help="override the cached human landmarks file")
+    ap.add_argument("--v4", action="store_true", help="use adaptive fusion and rotated views")
     args = ap.parse_args()
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
-    model = pn.load_model(args.name, device)
-    data = collect(model, device)
-    np.save(ROOT / "tools/scratch/fusion_eval.npy", np.array(data, dtype=object), allow_pickle=True)
+    import pose_v4
+    model = pn.load_model(args.name or (pose_v4.CHECKPOINT if args.v4 else "v1"), device)
+    data = collect(model, device, args.v4, args.landmarks)
+    scratch = ROOT / "tools/scratch"
+    scratch.mkdir(exist_ok=True)
+    filename = "fusion_eval_v4.npy" if args.v4 else "fusion_eval.npy"
+    np.save(scratch / filename, np.array(data, dtype=object), allow_pickle=True)
+
+    def combine(s, n, g, meta):
+        if args.v4:
+            return pf.fuse_v4(s, n, g, turns=meta["turns"], view_gap=meta["view_gap"])
+        return pf.fuse(s, n, g)
 
     for group in ("human", "render-heldout", "render-seen"):
         rows = [d for d in data if d[0] == group]
@@ -101,7 +124,7 @@ def main() -> None:
                     est["solver (current)"].append(pf.gap_deg((s["yaw"], s["pitch"], s["roll"]), truth))
                     est["solver, pitch -3"].append(pf.gap_deg((s["yaw"], s["pitch"] - pf.PITCH_BIAS, s["roll"]), truth))
                 est["network"].append(pf.gap_deg(tuple(n), truth))
-                f = pf.fuse(s, n, g)
+                f = combine(s, n, g, _m)
                 est["combined"].append(pf.gap_deg((f["yaw"], f["pitch"], f["roll"]), truth))
             for k, v in est.items():
                 print(line(k, v, len(part)))
@@ -111,7 +134,7 @@ def main() -> None:
         rows = [d for d in data if d[0] == group]
         conf, err, src = [], [], []
         for _, truth, s, n, g, _m in rows:
-            f = pf.fuse(s, n, g)
+            f = combine(s, n, g, _m)
             conf.append(f["conf"]); src.append(f["source"])
             err.append(pf.gap_deg((f["yaw"], f["pitch"], f["roll"]), truth))
         conf, err, src = np.array(conf), np.array(err), np.array(src)

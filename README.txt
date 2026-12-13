@@ -211,3 +211,39 @@ Straightened faces (added 2026-12-12, optional, off by default)
   back. On renders turned 90 degrees its error fell from 50 to about 11
   degrees. Heads leaning less are measured as before. pose_net.predict's
   straighten=0 turns this off.
+
+V4 local preview
+  The repo includes data/pose_v4/results.csv and predictions.npz. For live
+  inference, download v4_step3000.pt from the pose-net-v4 GitHub release
+  and place it in models/pose_net/. Keep pose_net.pt for the original app.
+  For browsing only, run python app.py --v4 --no-detector --port 8004.
+  Both modes need the separate library images.
+  "7 - preview v4.bat" opens the browser on port 8004 with the live checker
+  enabled. It uses the local GPU environment and images when available and
+  can reuse the portable copy on this PC. MANNEKO_IMAGES can point to an
+  existing folder of 1024 px library images. Reviews share the usual labels.
+  Existing launchers and the public build continue to use pose_v2.
+
+  The preview uses models/pose_net/v4_step3000.pt. The 3,000-step checkpoint
+  had the lowest mean rotation error on both the random drawings and the
+  held-out grid with the new fusion settings. The 1,000-step checkpoint
+  scored slightly better over all human reviews. These small sets informed
+  the choice of parameters. Validate on new labels before promotion.
+
+  With the GPU environment and training crops already in place:
+    python pose_v4.py                 build data/pose_v4 separately
+    python pose_v4.py --fusion-only   reuse data/pose_v4/predictions.npz
+    python app.py --v4 --port 8004
+    python test_pose_v4.py
+  To compare on fresh labels, run pose_data.py labels and landmark_cache.py
+  labels, then python eval_fusion.py --v4. Pass --landmarks PATH to use a
+  separate labels.npz. Grid evaluation also needs data/renders landmarks.
+
+  Difficult crops get three extra quarter-turns. A replacement requires
+  an isolated original prediction and agreement between alternative views.
+  The CSV records the chosen counterclockwise quarter turns and nearest
+  view gap in degrees. A blank view gap means no extra views were needed.
+  Fusion reduces landmark influence on profiles, large tilts, weak fits
+  and disagreements. Confidence is a ranking for filtering and review.
+  Start low-confidence review interleaves up, down, rolled, profile and
+  other poses, excludes poor ratings and favors a mix of artists.

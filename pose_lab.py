@@ -28,9 +28,9 @@ def geodesic(a, b) -> float:
     return math.degrees(math.acos(np.clip((np.trace(r) - 1) / 2, -1, 1)))
 
 
-def load_labels():
+def load_labels(path=None):
     """Human labels with cached landmarks: list of dicts(kps, shape, truth, mode, edited, conf, key)."""
-    z = np.load(ROOT / "data/landmarks/labels.npz", allow_pickle=False)
+    z = np.load(path or ROOT / "data/landmarks/labels.npz", allow_pickle=False)
     latest = {}
     for i, raw in enumerate(z["rows"]):
         row = json.loads(str(raw))

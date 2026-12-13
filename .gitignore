@@ -22,6 +22,7 @@ tools/scratch/
 data/images/
 data/thumbs/
 data/crops/
+data/pose_v4/*.tmp
 data/synth/
 data/synth2/
 data/renders/

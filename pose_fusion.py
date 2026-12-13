@@ -28,7 +28,7 @@ NET_WEIGHT = (0.5, 0.5, 0.2)   # network share of yaw, pitch, roll in a blend (t
 
 def solver_score(row: dict) -> tuple[float, list[str]]:
     """The solver's own 0-100 rank (same formula as the original app.assess_pose)."""
-    if not row or not row.get("yaw"):
+    if not row or row.get("yaw") in ("", None):
         return 0.0, ["No landmark pose"]
     points, error = int(row["n_points"]), float(row["rel_error"])
     score = 100 - 350 * error - 9 * (11 - points)
@@ -54,6 +54,53 @@ def solver_score(row: dict) -> tuple[float, list[str]]:
 def gap_deg(a, b) -> float:
     r = ep.angles_to_rotation(*a).T @ ep.angles_to_rotation(*b)
     return math.degrees(math.acos(np.clip((np.trace(r) - 1) / 2, -1, 1)))
+
+
+def solver_angles(row):
+    return float(row["yaw"]), float(row["pitch"]) - PITCH_BIAS, float(row["roll"])
+
+
+def fuse_v4(solver, net, flip_gap, det_score=1.0, turns=0, view_gap=None):
+    """V4 only. Fade the solver out on weak fits, side views and large disagreements."""
+    if net is None:
+        return fuse(solver, None, flip_gap, det_score)
+    net = tuple(map(float, net))
+    wobble = float(flip_gap or 0)
+    angles, gap, source = net, None, "network"
+    if solver and solver.get("yaw") not in ("", None):
+        s = solver_angles(solver)
+        gap = gap_deg(s, net)
+        score, reasons = solver_score(solver)
+        # At most 70% solver yaw/pitch and 80% roll. Stop mixing near gimbal lock.
+        trust = min(1., score / 60)
+        for margin in ((40-gap)/20, (75-abs(net[0]))/30, (65-abs(net[1]))/25):
+            trust *= max(0., min(1., margin))
+        if trust > 0:
+            angles = blend(net, s, (.7*trust, .7*trust, .8*trust))
+            angles = tuple((a + 180) % 360 - 180 for a in angles)
+            source = "both"
+        if gap > 20:
+            reasons.append(f"Solver and network differ by {gap:.0f}°")
+        conf = 100 - 1.2*min(gap, 60) - .22*(100-score) - 1.5*wobble
+        if gap >= 25:
+            conf = min(conf, 59)
+    else:
+        reasons = ["Network only (landmarks failed)"]
+        conf = 69 - 2*wobble
+    if turns:
+        reasons.append(f"Recovered using a {90 * int(turns)}° rotated view")
+        conf = min(conf, 79)
+    if view_gap is not None and np.isfinite(view_gap) and view_gap > 10:
+        reasons.append(f"Nearest rotated view differs by {view_gap:.0f}°")
+        conf -= min(40, view_gap-10)
+    if wobble > 8:
+        reasons.append(f"Mirror check differs by {wobble:.0f}°")
+    if det_score < .9:
+        conf -= 15
+        if "Weak face detection" not in reasons:
+            reasons.append("Weak face detection")
+    return dict(zip(("yaw", "pitch", "roll"), angles), conf=int(max(0, round(conf))),
+                source=source, gap=None if gap is None else round(gap, 1), reasons=reasons)
 
 
 def blend(a, b, w_b):

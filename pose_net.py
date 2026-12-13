@@ -150,9 +150,10 @@ def view_grid(n: int, device, theta=None, scale=None, shift=None, flip=None) -> 
     shift = torch.zeros(n, 2, device=device) if shift is None else shift
     sx = scale * (1 - 2 * flip.float()) if flip is not None else scale
     c, s = torch.cos(theta), torch.sin(theta)
-    # Output pixel -> input position: rotate by -theta (content turns by +theta), then scale.
-    mat = torch.stack([torch.stack([sx * c, scale * s, shift[:, 0]], 1),
-                       torch.stack([-sx * s, scale * c, shift[:, 1]], 1)], 1)
+    # The grid maps output to input, so undo the turn first, then the mirror.
+    # Mirroring negates the entire x row of the linear transform.
+    mat = torch.stack([torch.stack([sx * c, sx * s, shift[:, 0]], 1),
+                       torch.stack([-scale * s, scale * c, shift[:, 1]], 1)], 1)
     return F.affine_grid(mat, (n, 3, VIEW, VIEW), align_corners=False)
 
 
@@ -249,6 +250,17 @@ def self_test() -> None:
     flipped = F.grid_sample(img.permute(0, 3, 1, 2), view_grid(1, "cpu", flip=torch.tensor([True])),
                             align_corners=False)[0, 0]
     assert torch.nonzero(flipped > 100)[:, 1].float().mean() < VIEW / 2
+
+    # A mirrored dot must rotate in the same direction as its pose label.
+    # Check both signs: testing the flip and the turn separately misses order errors.
+    turns = torch.cat([theta, -theta])
+    grid = view_grid(2, "cpu", turns, flip=torch.ones(2, dtype=torch.bool))
+    dots = F.grid_sample(img.permute(0, 3, 1, 2).expand(2, -1, -1, -1), grid, align_corners=False)
+    expected = roll_matrix(turns) @ FLIP @ torch.tensor([66., 0., 0.])
+    for dot, point in zip(dots[:, 0], expected):
+        ys, xs = torch.nonzero(dot > 100, as_tuple=True)
+        centre = torch.stack([xs.float().mean(), ys.float().mean()]) - (VIEW - 1) / 2
+        assert torch.allclose(centre, point[:2], atol=0.5), (centre, point)
 
 
 # ---------------------------------------------------------------------------
