@@ -34,7 +34,7 @@ SITE, BUCKET = OUT / "site", OUT / "bucket"
 
 PAGE_FILES = ["browse.js", "browse.css", "practice.css", "practice.js", "head.js", "orientation.js",
               "quality.js", "remove.js", "aspects.js"]
-PAGE_DIRS = ["fonts", "vendor"]
+PAGE_DIRS = ["fonts", "vendor", "models"]
 
 # Public-build patches: (file, old, new). Each old text must occur exactly once, so a change in
 # web/ that moves one of these fails the build instead of shipping a half-patched page.
