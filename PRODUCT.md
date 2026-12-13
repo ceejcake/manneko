@@ -42,7 +42,7 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 - Side views from 70° to 90° are fitted estimates, not verified poses, and must be labeled that way.
 - **Terminology:** yaw (positive means turned to image right), pitch (positive means looking up), roll (positive means tilted clockwise). Also: Loomis head, sphere, landmarks, template fit, prediction ghost, pose confidence, reference quality / face detail.
 - **Dev-only controls:** the browser's curation and review controls (Reviews, Hidden only, My rating, quality ratings, Remove, the low-confidence review queue, Rate quality only) are development tools. They will not ship to learners on the public site. Exactly which of them, if any, remain for users is still undecided.
-- **Undecided:** a product name (pages are titled "Head Angle References" and "Head Pose Checker"), and whether the browser stays local or becomes a hosted site. Hosting would raise image licensing, attribution and serving questions that have not been answered.
+- **Name and hosting:** the product is called Manneko; the reference browser is titled "Manneko" and the pose checker is still "Head Pose Checker". A public beta of the browser runs at hyoseong.dev/manneko (built by `deploy/manneko/`; see its README). It holds only quality-filtered, general-rated Danbooru images, with dev tools hidden. Image licensing and attribution beyond the Danbooru link and artist name are still unanswered.
 
 ## Evidence on Hand
 
