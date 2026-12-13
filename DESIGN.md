@@ -117,7 +117,7 @@ components:
   settings-rail:
     backgroundColor: "{colors.vermilion-tint}"
     textColor: "{colors.plate-ink}"
-    width: "384px"
+    width: "320px"
   figure-thumb:
     backgroundColor: "{colors.art-ground}"
     rounded: "{rounded.none}"
@@ -200,15 +200,15 @@ A two-colour print palette: near-black ink and one vermilion on warm-neutral pap
 
 ## Layout
 
-A two-panel plate under a 56px masthead. The masthead holds the logo slot and product title on the left and the theme toggle on the right, ruled off by 1.5px ink. Below it, a fixed 384px settings rail on the left (tint ground, 1.5px ink rule on its right) and the results area filling the rest; each scrolls on its own.
+A two-panel plate with no masthead. A full-height 320px rail on the left (tint ground, 1.5px ink rule on its right) and the results area filling the rest; each scrolls on its own.
 
-The rail runs top to bottom: the 3D head (16:10, in a ruled paper box with the head-style select in its corner), the three Y/P/R readout cells, the coverage chart with its legend and margin note, then collapsible sections Range (which holds the presets), Filters (including search), Sort, and Dev tools. Rail padding is 20px; sections are separated by full-width ink rules with 10px summary padding and 18px under an open section.
+The rail runs top to bottom: the brand (a 132px dashed logo slot holding the product name, reserved for the owner's logo), the 3D head (16:10, in a ruled paper box with the head-style select in its corner), the three Y/P/R readout cells, the coverage chart with its legend and margin note, then collapsible sections Filters (including search) and Dev tools. Rail padding is 20px; sections are separated by full-width ink rules with 10px summary padding and 18px under an open section.
 
-Results carry only a count headline, a one-line active-settings summary, and the figure grid: auto-fill columns of at least 180px, 28px row gap and 20px column gap, results padding 24px 32px 40px.
+Results open with a header row: the count headline and a one-line active-settings summary on the left; on the right a toolbar of square ruled controls, 34px tall: Range, Sort and Practice dropdowns (each a button with a drawn chevron opening a 320px tint panel, ruled in ink, anchored to the button's right edge), the images-per-row control (− n +), and the theme toggle. The row is ruled off below. Then the figure grid: auto-fill columns of at least 150px (six at 1440px, five at 1280px) until the visitor presses − or +, which fixes the count (remembered in `refBrowserCols`; double-clicking the number returns to auto-fill). 26px row gap and 16px column gap, results padding 24px 32px 40px. Below 140px a tile drops its byline and swatch; below 100px the caption goes entirely.
 
 The spacing rhythm is small and stepped (4, 6, 8, 10, 14, 18, 20, 24, 28px). Gaps inside a caption or control are 6–8px; between blocks in the rail, 14–18px.
 
-**Narrow screens (≤900px):** the page scrolls as one column. The rail becomes a sticky top strip: a 92px square head beside the readout cells and an "All settings" button. The chart and settings sections move into a bottom sheet (tint ground, ink rule on top, up to 78vh) that "All settings" opens; while open, the button is inked. The grid becomes two columns (22px by 12px gaps). In the viewer, the stage stacks above the info panel.
+**Narrow screens (≤900px):** the page scrolls as one column. A 56px brand row (the logo slot shrunk to the name) scrolls away; under it the rail becomes a sticky top strip: a 92px square head beside the readout cells and an "All settings" button. The chart, Filters and Dev tools move into a bottom sheet (tint ground, ink rule on top, up to 78vh) that "All settings" opens; while open, the button is inked. The results toolbar wraps to its own rows under the headline, and its panels span the full width. The grid defaults to two columns (22px by 12px gaps). In the viewer, the stage stacks above the info panel.
 
 ## Elevation & Depth
 
@@ -260,8 +260,8 @@ Native disclosure rows: a full-width ink rule above, headline type, and a drawn 
 ### Dev Tools (quieter tier)
 Dev-only controls are a step below the learner's. In the rail, the Dev tools section uses a UI-weight 14px summary in tint ink instead of headline type, at 13px. In the viewer, dev controls sit under a 1px dashed rule-grey divider, as 28px buttons with a 1px rule-grey border, secondary-ink text and transparent face, hovering to a secondary-ink fill.
 
-### Navigation / Masthead
-A 56px masthead (52px narrow) with a 1.5px ink rule beneath. Top-left is a 36px dashed rule-grey square, a placeholder reserved for the owner's logo, beside the title in Archivo Narrow 700 21px. Top-right is the theme toggle. The first visit follows the system colour scheme; the toggle saves the choice in `localStorage` (`refBrowserTheme`); `?theme=light|dark` overrides both for previews. The theme is applied before first paint.
+### Brand and theme toggle
+There is no masthead. The brand heads the rail: a 132px-tall dashed rule-grey frame, a placeholder reserved for the owner's logo, with the product name (the page's h1) centred in Archivo Narrow 700 30px. The theme toggle ends the results-header toolbar. Light is the default on first visit, whatever the system colour scheme; the toggle saves the choice in `localStorage` (`refBrowserTheme`); `?theme=light|dark` overrides both for previews. The theme is applied before first paint.
 
 ### Viewer Dialog
 A ruled paper dialog (up to 1120px) over the scrim. Left, a grab-to-pan stage on the stage ground with 32px ruled square tool buttons at bottom right. Right, a 330px info panel: a 40px mini head beside the Y/P/R readout in 28px condensed ink, the Δ line, artist and metadata, the confidence swatch, then actions with the primary button full width.
@@ -272,7 +272,7 @@ A ruled paper dialog (up to 1120px) over the scrim. Left, a grab-to-pan stage on
 - **Do** reserve vermilion for your angle (readouts, pose thumbs, the head's facing lines, the chart ring and tolerance box) and the focus outline.
 - **Do** separate panels with 1.5px ink rules and keep every corner square (0px).
 - **Do** encode confidence by fill (solid high, hatched medium, dotted low) and show the legend wherever the fill appears.
-- **Do** caption every reference as a figure: "Fig. N", the mini head with its nose dot, and Y/P/R in tabular condensed type.
+- **Do** caption every reference as a figure: "Fig. N" and Y/P/R in tabular condensed type. The mini head with its nose dot appears in the viewer, not in the dense grid captions.
 - **Do** set Δ and all other figure facts in ink.
 - **Do** put margin notes in note type next to the thing they explain.
 - **Do** give any replacement head model the same palette roles (ink construction, rule-grey guides, vermilion facing lines, raised-paper shell, flat fills).

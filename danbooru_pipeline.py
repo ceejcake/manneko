@@ -27,6 +27,7 @@ import csv
 import json
 import math
 import random
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -738,6 +739,65 @@ def cmd_select(args):
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# post-tags: the few general tags the reference browser filters on
+# ---------------------------------------------------------------------------
+
+# Counted people (1girl, 2boys, 6+girls, multiple_boys...), plus solo, colour and style tags.
+# The browser reads data/post_tags.csv through app.py; anything not listed here is dropped.
+POST_TAG_PEOPLE = re.compile(r"^(\d\+?(girl|boy)s?|multiple_(girls|boys)|1other|multiple_others)$")
+POST_TAG_KEEP = {"solo", "monochrome", "greyscale", "chibi", "sketch", "lineart"}
+
+
+def keep_post_tag(tag: str) -> bool:
+    return tag in POST_TAG_KEEP or bool(POST_TAG_PEOPLE.match(tag))
+
+
+def cmd_post_tags(args):
+    """For every downloaded image, save its people/colour/style tags to data/post_tags.csv
+    (one full metadata scan, reading only the id and tag columns)."""
+    pa = need("pyarrow")
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    image_dir = DATA / "images"
+    ids = {int(p.stem) for p in image_dir.iterdir() if p.stem.isdigit()} if image_dir.exists() else set()
+    if not ids:
+        sys.exit("No downloaded images in data/images.")
+    print(f"Looking up tags for {len(ids):,} downloaded posts ...")
+
+    if args.local:
+        source = open(args.local, "rb")
+    else:
+        from huggingface_hub import HfFileSystem
+        source = HfFileSystem().open(REPO_PATH, "rb", block_size=16 * 1024 * 1024)
+
+    found: dict[int, str] = {}
+    start = time.time()
+    with source:
+        pf = pq.ParquetFile(source)
+        n = pf.metadata.num_row_groups
+        for g in range(n):
+            table = pf.read_row_group(g, columns=["id", "tag_string"])
+            wanted = pa.array(sorted(ids), type=table.schema.field("id").type)
+            for row in table.filter(pc.is_in(table["id"], value_set=wanted)).to_pylist():
+                found[int(row["id"])] = " ".join(t for t in (row["tag_string"] or "").split() if keep_post_tag(t))
+            print(f"  row group {g + 1}/{n}: {len(found):,} found ({time.time() - start:.0f} s)", flush=True)
+
+    out = DATA / "post_tags.csv"
+    tmp = out.with_suffix(".tmp")
+    with tmp.open("w", newline="", encoding="utf8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["id", "tags"])
+        for i in sorted(found):
+            w.writerow([i, found[i]])
+    tmp.replace(out)
+    counts = Counter(t for tags in found.values() for t in tags.split())
+    print(f"\nWrote {out} for {len(found):,} of {len(ids):,} posts.")
+    for tag, c in counts.most_common(15):
+        print(f"  {tag:18} {c:>7,}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -796,6 +856,10 @@ def main():
     p.add_argument("--max-error", type=float, default=0.15)
     p.add_argument("--keep-ambiguous", action="store_true")
     p.set_defaults(func=cmd_select)
+
+    p = sub.add_parser("post-tags", help="save people/colour/style tags of downloaded posts for the browser filters")
+    p.add_argument("--local", help="local metadata.parquet instead of streaming")
+    p.set_defaults(func=cmd_post_tags)
 
     args = ap.parse_args()
     sys.stdout.reconfigure(errors="replace")

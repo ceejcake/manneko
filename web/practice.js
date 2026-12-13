@@ -53,8 +53,16 @@ export function setupPractice({ $, getMatches, openViewer, rebuild, bandOf }) {
     <label class="check"><input type="checkbox" id="hide-seen"> Hide drawings I've opened</label>
     <label class="check"><input type="checkbox" id="saved-only"> Saved only <span id="saved-count" class="note"></span></label>
     <p class="note"><span id="seen-count"></span> <button class="btn quiet" id="seen-forget" type="button">Forget</button></p>`;
-  const dev = document.querySelector(".section.dev");
-  (dev?.parentNode ?? $("rail")).insertBefore(block, dev ?? null);
+  // The page may give the controls a home (the Practice menu in the results header);
+  // otherwise they go into the rail as their own section, above Dev tools.
+  const panel = document.getElementById("practice-panel");
+  if (panel) {
+    block.querySelector("summary").remove();
+    panel.append(...block.childNodes);
+  } else {
+    const dev = document.querySelector(".section.dev");
+    (dev?.parentNode ?? $("rail")).insertBefore(block, dev ?? null);
+  }
 
   const saveButton = document.createElement("button");
   saveButton.className = "btn";

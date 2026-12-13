@@ -382,7 +382,7 @@
       "attribute": "data-theme on <html> (light | dark)",
       "storageKey": "refBrowserTheme",
       "override": "?theme=light|dark",
-      "firstVisit": "follows prefers-color-scheme",
+      "firstVisit": "light (system colour scheme is not followed)",
       "toggleLabel": "names the action: \"Dark mode\" / \"Light mode\""
     },
     "headPaletteRoles": {
@@ -466,7 +466,7 @@
       "name": "Figure Card",
       "kind": "card",
       "refersTo": "figure-thumb",
-      "description": "A numbered figure: ruled thumbnail, caption with mini head and Y/P/R, confidence swatch, byline with ink Δ.",
+      "description": "A numbered figure: ruled thumbnail, caption with Fig. N and Y/P/R, confidence swatch, byline with ink Δ.",
       "html": "<button class=\"ds-card\"><span class=\"ds-thumb\"><span class=\"ds-mark\">Mirrored</span></span><span class=\"ds-cap\"><b class=\"ds-fig\">Fig. 1</b><svg class=\"ds-mini\" viewBox=\"-10 -10 20 20\"><circle r=\"8\"/><path d=\"M0 -8A4 8 0 0 1 0 8\"/><path d=\"M-8 0H8\"/><circle class=\"n\" cx=\"4\" cy=\"0\" r=\"1.9\"/></svg><span class=\"ds-ang\">Y+30° P0° R0°</span><span class=\"ds-sw\"></span></span><span class=\"ds-by\"><span>artist_name</span><span>Δ 1° · 148 px</span></span></button>",
       "css": ".ds-card{display:flex;flex-direction:column;width:200px;padding:0;background:none;border:0;color:var(--ink, #1B1B1B);font:14px \"Libre Franklin\", system-ui, sans-serif;text-align:left;cursor:pointer}.ds-card:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;;outline-offset:4px}.ds-thumb{position:relative;aspect-ratio:1;background:var(--art, #D9D9D5);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B)}.ds-mark{position:absolute;left:6px;bottom:6px;background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B);font:600 12px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;padding:4px 6px;border:1px solid var(--ink, #1B1B1B)}.ds-cap{display:flex;align-items:center;gap:7px;margin-top:8px}.ds-fig{font:700 15px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif}.ds-mini{width:20px;height:20px;overflow:visible}.ds-mini circle,.ds-mini path{fill:none;stroke:var(--ink, #1B1B1B);stroke-width:1.2}.ds-mini .n{fill:var(--ink, #1B1B1B);stroke:none}.ds-ang{font:600 13px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif;font-variant-numeric:tabular-nums}.ds-sw{margin-left:auto;width:13px;height:13px;border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);background:repeating-linear-gradient(45deg,var(--ink, #1B1B1B) 0 1.5px,transparent 1.5px 4px)}.ds-by{display:flex;justify-content:space-between;margin-top:5px;font-size:12.5px;color:var(--ink-2, #53514C)}"
     },
@@ -488,7 +488,7 @@
     {
       "name": "Masthead",
       "kind": "nav",
-      "description": "Dashed 36px logo slot, condensed title, and an action-labelled theme toggle, ruled off below.",
+      "description": "No masthead: a 132px dashed logo slot with the product name heads the rail; the action-labelled theme toggle sits at the right of the results header.",
       "html": "<header class=\"ds-mast\"><div class=\"ds-brand\"><span class=\"ds-logo\"></span><b>Head Angle References</b></div><button class=\"ds-theme\"><svg viewBox=\"0 0 16 16\"><path d=\"M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z\"/></svg>Dark mode</button></header>",
       "css": ".ds-mast{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 20px;border-bottom:var(--rule, 1.5px) solid var(--ink, #1B1B1B);background:var(--paper, #EDEDEA);color:var(--ink, #1B1B1B)}.ds-brand{display:flex;align-items:center;gap:12px}.ds-brand b{font:700 21px/1 \"Archivo Narrow\", \"Arial Narrow\", sans-serif}.ds-logo{width:36px;height:36px;border:var(--rule, 1.5px) dashed var(--ink-3, #8A8780)}.ds-theme{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;background:transparent;color:var(--ink, #1B1B1B);border:var(--rule, 1.5px) solid var(--ink, #1B1B1B);font:600 13px \"Libre Franklin\", system-ui, sans-serif;cursor:pointer}.ds-theme svg{width:16px;height:16px;fill:currentColor}.ds-theme:hover{background:var(--ink, #1B1B1B);color:var(--paper, #EDEDEA)}.ds-theme:focus-visible{outline: 2px solid var(--spot, #CF3A1F); outline-offset: 3px;}"
     },
@@ -548,7 +548,7 @@
       "Do reserve vermilion for your angle (readouts, pose thumbs, the head's facing lines, the chart ring and tolerance box) and the focus outline.",
       "Do separate panels with 1.5px ink rules and keep every corner square (0px).",
       "Do encode confidence by fill (solid high, hatched medium, dotted low) and show the legend wherever the fill appears.",
-      "Do caption every reference as a figure: \"Fig. N\", the mini head with its nose dot, and Y/P/R in tabular condensed type.",
+      "Do caption every reference as a figure: \"Fig. N\" and Y/P/R in tabular condensed type; the mini head appears in the viewer.",
       "Do set Δ and all other figure facts in ink.",
       "Do put margin notes in note type next to the thing they explain.",
       "Do give any replacement head model the same palette roles (ink construction, rule-grey guides, vermilion facing lines, raised-paper shell, flat fills).",

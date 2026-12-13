@@ -270,6 +270,15 @@ def profile_references(data_dir, poses, rows):
     return extra
 
 
+def post_tag_index(data_dir):
+    """id -> the people/colour/style tags the browser filters on (danbooru_pipeline.py post-tags)."""
+    path = data_dir / "post_tags.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf8") as fh:
+        return {int(r["id"]): r["tags"] for r in csv.DictReader(fh) if r.get("id", "").isdigit()}
+
+
 def detail_index(data_dir):
     path = data_dir / "face_detail.csv"
     if not path.exists():
@@ -369,7 +378,8 @@ class RefLibrary:
         """Rows of final.csv, reloaded whenever the file changes."""
         if not self.csv_path.exists():
             return []
-        mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv")))
+        mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
+                                     self.data_dir / "post_tags.csv")))
         with self._lock:
             if mtime != self._mtime:
                 with open(self.csv_path, encoding="utf-8") as fh:
@@ -377,6 +387,7 @@ class RefLibrary:
                 poses = fitted_rows(self.fitted)
                 original = fitted_rows(self.original)
                 details = detail_index(self.data_dir)
+                post_tags = post_tag_index(self.data_dir)
                 rows.extend(profile_references(self.data_dir, poses, rows))
                 refs, by_key = [], {}
                 for r in rows:
@@ -406,6 +417,8 @@ class RefLibrary:
                             "characters": r.get("characters", ""),
                             "copyrights": r.get("copyrights", ""),
                             "url": r.get("url", ""),
+                            # None when the post's tags were never looked up; "" when it has none we keep.
+                            "tags": post_tags.get(int(r["id"])),
                         }
                     except (KeyError, ValueError):
                         continue

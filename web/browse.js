@@ -2,6 +2,7 @@ import { removals } from "./remove.js";
 import { turnBox } from "./orientation.js";
 import { qualityControls } from "./quality.js";
 import { setupPractice } from "./practice.js";
+import { setupTagFilters } from "./tag-filters.js";
 import * as THREE from "three";
 import { anglesToR, buildLoomis, buildSphere, disposeGroup, makeHead3D, setHeadPose } from "./head.js";
 
@@ -88,12 +89,8 @@ function setTheme(theme, remember) {
   if (typeof rebuildHead === "function" && scene) rebuildHead();
   drawCoverage();
 }
+// Light is the default; the system colour scheme is not followed. Dark is opt-in and remembered.
 themeButton.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true));
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
-  let saved = null;
-  try { saved = localStorage.getItem("refBrowserTheme"); } catch { /* ignore */ }
-  if (!saved) setTheme(e.matches ? "dark" : "light", false);
-});
 paintThemeButton();
 
 // A small construction head: outline, centre line (yaw) and brow line (pitch), turned by roll.
@@ -164,6 +161,8 @@ $("review-face").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("close", () => { if (refreshPending) syncFeedback(); });
 let hiddenFaces = new Set();
 // Opened / saved drawings and timed practice (kept in this browser; see practice.js).
+// People / colour / style checkboxes in Filters (see tag-filters.js).
+const tagFilters = setupTagFilters({ mount: $("tag-filters"), onChange: () => applyFilters() });
 const practice = setupPractice({
   $, getMatches: () => matches, openViewer: (i) => openViewer(i),
   rebuild: () => { shown = PAGE_SIZE; buildPool(); update(true); }, bandOf: (r) => confidenceBand(r),
@@ -180,6 +179,7 @@ async function loadRefs() {
     if (!res.ok) throw new Error(data.error || res.statusText);
     refs = data.refs;
     hiddenFaces = new Set(data.hidden);
+    tagFilters.setAvailable(refs.some((r) => r.tags != null));
     await refreshFeedback();
     $("quality-run").disabled = false;
     $("status").textContent = `${refs.length.toLocaleString()} references`;
@@ -276,7 +276,7 @@ function buildPool() {
     if (reviewMode === "unscored" && (!edit || humanConfidence[raw.key])) continue;
     if (reviewMode === "todo" && (edit || reserved.has(raw.key))) continue;
     const r = edit && useEdits ? { ...raw, ...edit, original:raw } : raw;
-    if (!practice.accepts(r)) continue;
+    if (!practice.accepts(r) || !tagFilters.accepts(r)) continue;
     if (hiddenFaces.has(r.key) !== $("hiddenOnly").checked ||
         !accepts(settings.confidence, confidenceBand(r)) || !accepts(settings.detail, r.detail) ||
         (r.metrics?.[0] ?? 0) < Number(settings.minPixels)) continue;
@@ -344,9 +344,13 @@ let renderTimer = null;
 let lastRender = 0;
 
 // Recompute + re-render, throttled while dragging.
+// While the head is being dragged, only the readouts, head and chart follow the pointer;
+// the grid waits for the release (endDrag calls update(true)), so it doesn't churn.
+let holdGrid = false;
 function update(immediate = false) {
   syncControls();
   drawCoverage();
+  if (holdGrid && !immediate) { clearTimeout(renderTimer); return; }
   const run = () => {
     lastRender = performance.now();
     computeMatches();
@@ -412,7 +416,7 @@ function cardHtml({ r, dist }, i) {
       ${practice.cardMarks(r)}
     </div>
     <div class="cap">
-      <span class="fig">Fig. ${i + 1}</span>${miniHead(r)}
+      <span class="fig">Fig. ${i + 1}</span>
       <span class="ang">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</span>
       <span class="sw sw-${band}" title="${band} confidence · ${r.confidence}/100"></span>
     </div>
@@ -793,7 +797,8 @@ const LABELS = {
 };
 function filtersActive() {
   return settings.confidence !== "all" || settings.detail !== "all" || Number(settings.minPixels) > 0 ||
-    !!$("search").value.trim() || $("my-rating").value !== "all" || $("reviews").value !== "all" || $("hiddenOnly").checked;
+    !!$("search").value.trim() || $("my-rating").value !== "all" || $("reviews").value !== "all" || $("hiddenOnly").checked ||
+    tagFilters.active();
 }
 // One line that says what the grid is showing, so nothing is filtered silently.
 function renderSummary() {
@@ -807,6 +812,7 @@ function renderSummary() {
   if (Number(settings.minPixels)) parts.push(`faces ${settings.minPixels} px and up`);
   const q = $("search").value.trim();
   if (q) parts.push(`“${q}”`);
+  parts.push(...tagFilters.describe());
   if (settings.sort !== "closest") parts.push(LABELS.sort[settings.sort]);
   if ($("hiddenOnly").checked) parts.push("hidden faces");
   $("summary").textContent = parts.join(" · ");
@@ -840,6 +846,7 @@ $("reviews").onchange = () => {
 };
 $("use-edits").onchange = () => { lastSignature = ""; applyFilters(); };
 $("reset-filters").onclick = () => {
+  tagFilters.reset();
   $("reviews").value = "all";
   $("my-rating").value = "all";
   for (const name of ["confidence","detail","minPixels"]) settings[name] = DEFAULTS[name];
@@ -1067,6 +1074,7 @@ $("style").addEventListener("change", (e) => { settings.style = e.target.value; 
 let drag = null;
 view.addEventListener("pointerdown", (e) => {
   drag = { x: e.clientX, y: e.clientY, pose: { ...settings.pose } };
+  holdGrid = true;
   try { view.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }
   view.classList.add("dragging");
 });
@@ -1083,6 +1091,7 @@ view.addEventListener("pointermove", (e) => {
 const endDrag = () => {
   if (!drag) return;
   drag = null;
+  holdGrid = false;
   view.classList.remove("dragging");
   update(true);
 };

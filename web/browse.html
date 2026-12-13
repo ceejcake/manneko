@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Manneko</title>
   <script>
-    // Apply the saved or system theme before first paint.
+    // Apply the theme before first paint: light unless the visitor chose dark.
     try {
       const forced = new URLSearchParams(location.search).get("theme"); // ?theme=light|dark for previews
       const saved = localStorage.getItem("refBrowserTheme");
       document.documentElement.dataset.theme = ["light", "dark"].includes(forced) ? forced
-        : saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        : saved === "dark" ? "dark" : "light";
     } catch { document.documentElement.dataset.theme = "light"; }
   </script>
   <link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -29,18 +29,11 @@
 <body class="browse">
   <a class="skip" href="#grid">Skip to references</a>
 
-  <header class="masthead">
-    <!-- Logo slot: replace the contents of .brand with the logo when it exists. -->
-    <div class="brand"><span class="logo-slot" aria-hidden="true"></span><h1>Manneko</h1></div>
-    <button class="theme-toggle" id="theme-toggle" type="button">
-      <svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg>
-      <svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>
-      <span id="theme-label">Dark mode</span>
-    </button>
-  </header>
-
   <main class="browse-main">
     <aside class="rail" id="rail" aria-label="Angle and settings">
+      <!-- Logo slot: replace the h1's text with the logo image (alt="Manneko") when it exists. -->
+      <div class="brand"><h1 class="logo-slot">Manneko</h1></div>
+
       <section class="query" aria-label="Head angle">
         <div class="head-box">
           <div id="head-view" title="Drag to turn · Shift+drag to roll · Double-click to face front"></div>
@@ -91,23 +84,13 @@
           </div>
         </section>
 
-        <details class="section">
-          <summary>Range</summary>
-          <div class="presets" id="presets" aria-label="Preset angles"></div>
-          <div class="tol"><label for="t-yaw">Yaw ±</label><input type="range" id="t-yaw" min="1" max="45" step="1"><output id="t-yaw-v" for="t-yaw"></output></div>
-          <div class="tol"><label for="t-pitch">Pitch ±</label><input type="range" id="t-pitch" min="1" max="45" step="1"><output id="t-pitch-v" for="t-pitch"></output></div>
-          <div class="tol"><label for="t-roll">Roll ±</label><input type="range" id="t-roll" min="1" max="90" step="1"><output id="t-roll-v" for="t-roll"></output></div>
-          <label class="check"><input type="checkbox" id="ignore-roll"> Ignore roll</label>
-          <label class="check" title="Display only: turns each crop so the head sits upright. Exact for front views; a head that is both turned and tilted will look a little different in pitch than its listed angle."><input type="checkbox" id="straighten"> Straighten tilted faces</label>
-          <label class="check"><input type="checkbox" id="mirror"> Include mirrored images</label>
-          <button class="btn quiet" id="reset-tol" type="button">Reset range</button>
-        </details>
 
         <details class="section">
           <summary>Filters</summary>
           <label class="field" for="search">Artist, character or series
             <input type="search" id="search" placeholder="e.g. hatsune miku">
           </label>
+          <div class="tag-filters" id="tag-filters"></div>
           <label class="field" for="confidence">Pose confidence
             <select class="select" id="confidence">
               <option value="all">Any</option><option value="high">High only</option><option value="medium">Medium only</option>
@@ -130,20 +113,6 @@
           </label>
         </details>
 
-        <details class="section">
-          <summary>Sort</summary>
-          <label class="field" for="sort">Order
-            <select id="sort" class="select">
-              <option value="closest">Closest angle</option>
-              <option value="fit">Most confident estimate</option>
-              <option value="uncertain">Least confident first</option>
-              <option value="largest">Largest face first</option>
-              <option value="fresh">New to me, most confident first</option>
-              <option value="random">Random</option>
-            </select>
-          </label>
-          <button class="btn quiet" id="shuffle" type="button" hidden>Shuffle again</button>
-        </details>
 
         <details class="section dev">
           <summary>Dev tools</summary>
@@ -184,12 +153,60 @@
 
     <section class="results" aria-labelledby="result-count">
       <div class="results-head">
-        <h2 id="result-count" aria-live="polite">Loading references</h2>
-        <p class="summary">
-          <span id="summary"></span>
-          <button class="btn quiet" id="reset-filters" type="button">Clear filters</button>
-          <span id="status" class="note" role="status"></span>
-        </p>
+        <div class="results-title">
+          <h2 id="result-count" aria-live="polite">Loading references</h2>
+          <p class="summary">
+            <span id="summary"></span>
+            <button class="btn quiet" id="reset-filters" type="button">Clear filters</button>
+            <span id="status" class="note" role="status"></span>
+          </p>
+        </div>
+        <div class="toolbar">
+          <details class="menu" id="range-menu">
+            <summary>Range <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></summary>
+            <div class="menu-panel">
+              <div class="presets" id="presets" aria-label="Preset angles"></div>
+              <div class="tol"><label for="t-yaw">Yaw ±</label><input type="range" id="t-yaw" min="1" max="45" step="1"><output id="t-yaw-v" for="t-yaw"></output></div>
+              <div class="tol"><label for="t-pitch">Pitch ±</label><input type="range" id="t-pitch" min="1" max="45" step="1"><output id="t-pitch-v" for="t-pitch"></output></div>
+              <div class="tol"><label for="t-roll">Roll ±</label><input type="range" id="t-roll" min="1" max="90" step="1"><output id="t-roll-v" for="t-roll"></output></div>
+              <label class="check"><input type="checkbox" id="ignore-roll"> Ignore roll</label>
+              <label class="check" title="Display only: turns each crop so the head sits upright. Exact for front views; a head that is both turned and tilted will look a little different in pitch than its listed angle."><input type="checkbox" id="straighten"> Straighten tilted faces</label>
+              <label class="check"><input type="checkbox" id="mirror"> Include mirrored images</label>
+              <button class="btn quiet" id="reset-tol" type="button">Reset range</button>
+            </div>
+          </details>
+          <details class="menu" id="sort-menu">
+            <summary><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M2.5 5 5 2.5 7.5 5M11 13.5v-11M8.5 11l2.5 2.5 2.5-2.5"/></svg>Sort <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></summary>
+            <div class="menu-panel">
+              <label class="field" for="sort">Order
+                <select id="sort" class="select">
+                  <option value="closest">Closest angle</option>
+                  <option value="fit">Most confident estimate</option>
+                  <option value="uncertain">Least confident first</option>
+                  <option value="largest">Largest face first</option>
+                  <option value="fresh">New to me, most confident first</option>
+                  <option value="random">Random</option>
+                </select>
+              </label>
+              <button class="btn quiet" id="shuffle" type="button" hidden>Shuffle again</button>
+            </div>
+          </details>
+          <details class="menu" id="practice-menu">
+            <summary>Practice <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></summary>
+            <!-- practice.js fills this panel -->
+            <div class="menu-panel practice" id="practice-panel"></div>
+          </details>
+          <div class="cols" role="group" aria-label="Images per row">
+            <button type="button" id="cols-minus" aria-label="Fewer images per row"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg></button>
+            <output id="cols-n" aria-live="polite" title="Images per row"></output>
+            <button type="button" id="cols-plus" aria-label="More images per row"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button>
+          </div>
+          <button class="theme-toggle" id="theme-toggle" type="button">
+            <svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg>
+            <svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>
+            <span id="theme-label">Dark mode</span>
+          </button>
+        </div>
       </div>
       <div id="empty" class="empty" hidden></div>
       <div id="grid" class="grid" tabindex="-1"></div>
@@ -241,5 +258,6 @@
   </dialog>
 
   <script type="module" src="browse.js"></script>
+  <script type="module" src="toolbar.js"></script>
 </body>
 </html>
