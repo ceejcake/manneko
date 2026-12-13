@@ -188,3 +188,5 @@
 {"key": "5891715_0", "rating": "acceptable", "saved_ns": 1797109736997889800, "file": "5891715.jpg", "bbox": [368.0, 194.0, 502.0, 328.0], "metrics": [134, 2.06, 17.97], "detail": "medium"}
 {"key": "3778957_0", "rating": "good", "saved_ns": 1797111793113646400, "file": "3778957.jpg", "bbox": [179.0, 267.0, 621.0, 718.0], "metrics": [442, 19.01, 16.67], "detail": "high"}
 {"key": "4141997_0", "rating": "acceptable", "saved_ns": 1797111815684055200, "file": "4141997.jpg", "bbox": [418.0, 416.0, 578.0, 588.0], "metrics": [160, 2.73, 15.47], "detail": "medium"}
+{"key": "4236823_0", "rating": "poor", "saved_ns": 1797142808738679000, "file": "4236823.jpg", "bbox": [292.0, 242.0, 746.0, 750.0], "metrics": [454, 21.99, 13.85], "detail": "medium"}
+{"key": "7869980_4", "rating": "poor", "saved_ns": 1797142840199644100, "file": "7869980.jpg", "bbox": [52.0, 571.0, 187.0, 728.0], "metrics": [135, 2.16, 16.22], "detail": "medium"}

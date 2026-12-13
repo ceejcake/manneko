@@ -106,3 +106,6 @@
 {"key": "4411214_0", "aspect": "proportions", "score": "good", "saved_ns": 1797109715850357200, "file": "4411214.jpg", "bbox": [386.0, 263.0, 728.0, 613.0], "metrics": [342, 13.92, 21.9], "detail": "high"}
 {"key": "3778957_0", "aspect": "construction", "score": "good", "saved_ns": 1797111793089414600, "file": "3778957.jpg", "bbox": [179.0, 267.0, 621.0, 718.0], "metrics": [442, 19.01, 16.67], "detail": "high"}
 {"key": "3778957_0", "aspect": "proportions", "score": "good", "saved_ns": 1797111793102036600, "file": "3778957.jpg", "bbox": [179.0, 267.0, 621.0, 718.0], "metrics": [442, 19.01, 16.67], "detail": "high"}
+{"key": "4236823_0", "aspect": "proportions", "score": "fair", "saved_ns": 1797142815120780700, "file": "4236823.jpg", "bbox": [292.0, 242.0, 746.0, 750.0], "metrics": [454, 21.99, 13.85], "detail": "medium"}
+{"key": "4236823_0", "aspect": "construction", "score": "fair", "saved_ns": 1797142816150891600, "file": "4236823.jpg", "bbox": [292.0, 242.0, 746.0, 750.0], "metrics": [454, 21.99, 13.85], "detail": "medium"}
+{"key": "4236823_0", "aspect": "construction", "score": "poor", "saved_ns": 1797142816744150600, "file": "4236823.jpg", "bbox": [292.0, 242.0, 746.0, 750.0], "metrics": [454, 21.99, 13.85], "detail": "medium"}
