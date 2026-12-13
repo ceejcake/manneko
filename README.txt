@@ -24,7 +24,7 @@ Bring your labels home
   (merge-back from before 2026-12-12 evening copied them unscaled; the new one
   replaces such copies and keeps a labels/*.before-merge-* backup.)
 
-GitHub copy (private repo head-angle-ref, added 2026-12-12)
+GitHub copy (private repo ceejcake/manneko, added 2026-12-12; named head-angle-ref until the rename)
   The repo holds the code, launchers, web/, labels/ (the .jsonl files plus
   labels/images, which the pose labels point at), the small data tables
   (final.csv, selection.csv, candidates.parquet, pose_v2/ results, aesthetic.csv ...)
