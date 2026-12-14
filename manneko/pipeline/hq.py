@@ -343,7 +343,13 @@ def import_pixiv(src_images, rankings, data, quiet=False):
             counts["unreadable"] += 1
             continue
         if not heal:
-            if _short(img) < MIN_SHORT:
+            w = works.get(int(src.stem), {})
+            # pixiv files are 1200 px "master" renditions: judge the original
+            try:
+                short = min(int(w["width"]), int(w["height"]))
+            except (KeyError, TypeError, ValueError):
+                short = _short(img)
+            if short < MIN_SHORT:
                 counts["small"] += 1
                 continue
             h = dhash(img)
@@ -355,7 +361,6 @@ def import_pixiv(src_images, rankings, data, quiet=False):
                 shutil.move(str(src), str(dup))
                 counts["duplicate"] += 1
                 continue
-            w = works.get(int(src.stem), {})
             # row first, then the file: a crash in between is finished on rerun
             _append_row(sources_path, SOURCE_COLS, {
                 "id": src.stem, "source": "pixiv",

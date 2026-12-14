@@ -320,5 +320,27 @@ class ImportSafetyTest(unittest.TestCase):
                          ["9000000000.jpg"])
 
 
+class PixivOriginalSizeTest(unittest.TestCase):
+    def test_small_uses_original_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src, data = root / "src", root / "data_hq"
+            src.mkdir()
+            (root / "pixiv").mkdir()
+            write_img(src / "1.jpg", cv2.resize(smooth_image(1), (1200, 675)))
+            write_img(src / "2.jpg", cv2.resize(smooth_image(2), (1200, 720)))
+            rankings = root / "pixiv" / "rankings.jsonl"
+            rankings.write_text("".join(
+                json.dumps({"illust_id": i, "user_name": "A", "title": "T",
+                            "rank": 1, "date": "20251101",
+                            "width": w, "height": h}) + "\n"
+                for i, w, h in ((1, 2400, 1350), (2, 1000, 600))),
+                encoding="utf-8")
+            c = quiet(import_pixiv, src, rankings, data)
+            self.assertEqual((c["imported"], c["small"]), (1, 1))
+            self.assertTrue((data / "images" / "1.jpg").exists())
+            self.assertTrue((src / "2.jpg").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
