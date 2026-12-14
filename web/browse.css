@@ -312,6 +312,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   background: var(--tint); color: var(--ink);
   border: var(--rule) solid var(--ink);
 }
+.menu-panel.from-left { left: 0; right: auto; }   /* toolbar.js, when hanging left would clip it */
 .menu-panel .note { color: var(--tint-ink-2); }
 .menu-panel .btn.quiet { align-self: flex-start; }
 

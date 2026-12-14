@@ -86,9 +86,11 @@ Kept in this browser only; there are no accounts yet.
 - Start timed practice steps through the current results with a countdown: Space pauses, arrows
   move, Esc ends.
 
-### Straightened faces (optional, off by default)
+### Straightened faces (on by default)
 
-A display aid, not part of the estimate. Range > "Straighten tilted faces" or the viewer's
+Range > "Straighten tilted faces" and Range > "Ignore roll" are both on by default; untick them to
+see crops as drawn and to match roll within the Roll ± tolerance. Straightening is a display aid,
+not part of the estimate. The checkbox or the viewer's
 Straighten button turns grid crops and the viewer's image until the head sits upright. The
 quarter-turn buttons show the picture unstraightened. Stored angles, matching and "Ignore roll" are
 unaffected. It is exact for front views; a head that is both turned and tilted cannot be levelled by

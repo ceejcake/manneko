@@ -5,8 +5,20 @@
 const menus = [...document.querySelectorAll(".menu")];
 for (const menu of menus) {
   menu.addEventListener("toggle", () => {
-    if (menu.open) for (const other of menus) if (other !== menu) other.open = false;
+    if (!menu.open) return;
+    for (const other of menus) if (other !== menu) other.open = false;
+    placePanel(menu);
   });
+}
+// Panels hang from their button's right edge. When the toolbar wraps under the title, that
+// pushes them past the left of the results column, which clips them (the rail's settings
+// showed through instead): open them rightwards from the button's left edge there.
+function placePanel(menu) {
+  const panel = menu.querySelector(".menu-panel");
+  panel.classList.remove("from-left");
+  if (getComputedStyle(menu).position === "static") return;  // narrow layout: full-width sheet
+  const bound = menu.closest(".results-head")?.getBoundingClientRect();
+  if (bound && panel.getBoundingClientRect().left < bound.left) panel.classList.add("from-left");
 }
 // Close on a click outside, or with Escape (focus returns to the menu's button).
 document.addEventListener("pointerdown", (e) => {

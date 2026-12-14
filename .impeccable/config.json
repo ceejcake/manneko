@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "web/browse.html"
+        ],
+        "createdAt": "2026-12-14T04:35:45.405Z",
+        "reason": "Claude: #viewer-img is the lightbox image; browse.js sets its src when a face is opened"
+      }
+    ]
+  }
+}

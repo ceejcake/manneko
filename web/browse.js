@@ -15,9 +15,9 @@ const DEFAULT_TOLERANCE = { yaw: 10, pitch: 10, roll: 15 };
 const DEFAULTS = {
   pose: { yaw: 30, pitch: 0, roll: 0 },
   tol: { ...DEFAULT_TOLERANCE },
-  ignoreRoll: false,
-  straighten: false,   // opt-in: turn crops upright by roll (display only)
-  straightenOptIn: 1,
+  ignoreRoll: true,
+  straighten: true,    // turn crops upright by roll (display only)
+  rollDefaults: 2,
   mirror: true,
   style: "loomis",
   sort: "closest", confidence: "all", detail: "all", minPixels: "0",
@@ -40,9 +40,9 @@ const settings = loadSettings();
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem("refBrowserSettings") || "{}");
-    // Straightening was briefly on for everyone and switched "Ignore roll" on with it. It is
-    // opt-in now: put both back to off once, then leave the choice alone.
-    if (!saved.straightenOptIn) { saved.straighten = false; saved.ignoreRoll = false; }
+    // "Ignore roll" and "Straighten tilted faces" are on by default (2026-12-13). Saved settings
+    // from before then stored both as off: switch them on once, then leave the choice alone.
+    if ((saved.rollDefaults || 0) < 2) { saved.straighten = true; saved.ignoreRoll = true; saved.rollDefaults = 2; }
     return {
       ...DEFAULTS,
       ...saved,
@@ -865,7 +865,7 @@ $("ignore-roll").addEventListener("change", (e) => { settings.ignoreRoll = e.tar
 $("mirror").addEventListener("change", (e) => { settings.mirror = e.target.checked; saveSettings(); buildPool(); update(true); });
 $("reset-tol").onclick = () => {
   settings.tol = { ...DEFAULT_TOLERANCE };
-  settings.ignoreRoll = false;
+  settings.ignoreRoll = DEFAULTS.ignoreRoll;
   saveSettings();
   update(true);
 };
