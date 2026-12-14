@@ -1,3 +1,7 @@
+import contextlib
+import csv
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,9 +9,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from manneko.pipeline.hq import (assign_splits, dhash, hamming,
-                                 load_split, osu_background, osu_creator,
-                                 save_split)
+from manneko.pipeline.hq import (OSU_BASE, assign_splits, dhash, hamming,
+                                 import_osu, import_pixiv, load_split,
+                                 osu_background, osu_creator, save_split)
 
 
 def smooth_image(seed):
@@ -105,6 +109,135 @@ class HqHelpersTest(unittest.TestCase):
                              ["split.json"])
             self.assertEqual(load_split(Path(d) / "none.json"),
                              {"assigned": {}, "rounds": []})
+
+
+def write_img(path, img):
+    ok, buf = cv2.imencode(Path(path).suffix, img)
+    assert ok
+    buf.tofile(str(path))
+
+
+def make_set(songs, name, img, bg_name="bg.jpg", on_disk=None, creator="Mapper"):
+    folder = songs / name
+    folder.mkdir(parents=True)
+    (folder / "a.osu").write_text(
+        f'osu file format v14\n[Metadata]\nCreator:{creator}\n[Events]\n'
+        f'0,0,"{bg_name}",0,0\n', encoding="utf-8")
+    if isinstance(img, bytes):
+        (folder / (on_disk or bg_name)).write_bytes(img)
+    else:
+        write_img(folder / (on_disk or bg_name), img)
+    return folder
+
+
+def quiet(fn, *a, **k):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*a, **k)
+
+
+def read_csv(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+class ImportOsuTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.songs = self.root / "Songs"
+        self.songs.mkdir()
+        self.data = self.root / "data_hq"
+
+    def _base_sets(self):
+        pic = smooth_image(1)
+        make_set(self.songs, "1 Artist - A", cv2.resize(pic, (1600, 1000)))
+        make_set(self.songs, "2 Artist - B", cv2.resize(pic, (1920, 1200)),
+                 bg_name="bg.png")
+        make_set(self.songs, "3 Artist - C",
+                 cv2.resize(smooth_image(3), (500, 400)))
+
+    def test_import_osu_dedupes_and_ids(self):
+        self._base_sets()
+        c = quiet(import_osu, self.songs, self.data)
+        self.assertEqual((c["imported"], c["duplicate"], c["small"]), (1, 1, 1))
+        files = sorted(p.name for p in (self.data / "images").iterdir())
+        self.assertEqual(files, ["9000000000.jpg"])
+        img = cv2.imdecode(np.fromfile(
+            str(self.data / "images" / files[0]), np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(max(img.shape[:2]), 1200)
+        sel = read_csv(self.data / "selection.csv")
+        self.assertEqual(list(sel[0]),
+                         ["id", "artist", "characters", "copyrights", "url"])
+        self.assertEqual([r["id"] for r in sel], [str(OSU_BASE)])
+
+    def test_import_osu_rerun_stable(self):
+        self._base_sets()
+        quiet(import_osu, self.songs, self.data)
+        quiet(import_osu, self.songs, self.data)
+        m1 = read_csv(self.data / "osu_manifest.csv")
+        self.assertEqual(len(m1), 1)
+        make_set(self.songs, "4 Artist - D", cv2.resize(smooth_image(4), (1400, 1000)))
+        c = quiet(import_osu, self.songs, self.data)
+        self.assertEqual(c["imported"], 1)
+        m2 = read_csv(self.data / "osu_manifest.csv")
+        self.assertEqual(m2[0], m1[0])
+        self.assertEqual(m2[0]["id"], str(OSU_BASE))
+        self.assertEqual(m2[1]["id"], str(OSU_BASE + 1))
+        self.assertEqual(len(read_csv(self.data / "sources.csv")), 2)
+        self.assertEqual(len(list((self.data / "images").iterdir())), 2)
+
+    def test_import_osu_skips_bad_images(self):
+        make_set(self.songs, "1 X - bad", b"not an image")
+        make_set(self.songs, "2 X - good",
+                 cv2.resize(smooth_image(5), (1000, 900)))
+        c = quiet(import_osu, self.songs, self.data)
+        self.assertEqual(c["unreadable"], 1)
+        self.assertEqual(c["imported"], 1)
+
+    def test_import_osu_case_mismatch_and_no_background(self):
+        make_set(self.songs, "1 X - case", cv2.resize(smooth_image(6), (1000, 900)),
+                 bg_name="BG.JPG", on_disk="bg.jpg")
+        (self.songs / "2 X - none").mkdir()
+        (self.songs / "2 X - none" / "a.osu").write_text("[General]\n")
+        make_set(self.songs, "3 X - missing", b"x", bg_name="gone.jpg",
+                 on_disk="other.jpg")
+        c = quiet(import_osu, self.songs, self.data)
+        self.assertEqual(c["imported"], 1)
+        self.assertEqual(c["no_background"], 2)
+
+
+class ImportPixivTest(unittest.TestCase):
+    def test_import_pixiv_moves_and_dedupes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src, data = root / "src", root / "data_hq"
+            src.mkdir()
+            (root / "pixiv").mkdir()
+            pic = smooth_image(1)
+            write_img(src / "100.jpg", cv2.resize(pic, (900, 1000)))
+            write_img(src / "101.jpg", cv2.resize(pic, (1200, 1100)))
+            write_img(src / "102.jpg", cv2.resize(smooth_image(2), (500, 600)))
+            (src / "103.jpg").write_bytes(b"junk")
+            rankings = root / "pixiv" / "rankings.jsonl"
+            rankings.write_text("".join(
+                json.dumps({"illust_id": i, "user_name": "Art", "title": "T",
+                            "rank": 3, "date": "20251101"}) + "\n"
+                for i in (100, 101)), encoding="utf-8")
+            c = quiet(import_pixiv, src, rankings, data)
+            self.assertEqual((c["imported"], c["duplicate"], c["small"],
+                              c["unreadable"]), (1, 1, 1, 1))
+            self.assertEqual([p.name for p in (data / "images").iterdir()],
+                             ["100.jpg"])
+            self.assertEqual([p.name for p in (data / "duplicates").iterdir()],
+                             ["101.jpg"])
+            self.assertFalse((src / "100.jpg").exists())
+            sel = read_csv(data / "selection.csv")
+            self.assertEqual(sel[0]["artist"], "Art")
+            self.assertEqual(read_csv(data / "sources.csv")[0]["year"], "2025")
+            c2 = quiet(import_pixiv, src, rankings, data)
+            self.assertEqual(c2["imported"], 0)
+            self.assertEqual(len(read_csv(data / "sources.csv")), 1)
 
 
 if __name__ == "__main__":

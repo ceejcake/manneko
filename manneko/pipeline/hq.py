@@ -1,11 +1,16 @@
 """High-quality library helpers (pixiv + osu! backgrounds): dHash, osu! parsing, held-out split."""
+import argparse
+import csv
+import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from manneko import ROOT
 
@@ -98,3 +103,269 @@ def save_split(path, split):
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
+
+
+# ---------------------------------------------------------------------------
+# Import: pixiv + osu! backgrounds into data_hq
+# ---------------------------------------------------------------------------
+
+SOURCE_COLS = ["id", "source", "url", "artist", "title", "rank", "year",
+               "dhash", "origin"]
+MANIFEST_COLS = ["sha1", "id", "beatmapset", "creator"]
+SELECTION_COLS = ["id", "artist", "characters", "copyrights", "url"]
+
+
+def read_image(path):
+    """Decode a (possibly non-ASCII) path to BGR, or None if unreadable."""
+    try:
+        buf = np.fromfile(str(path), np.uint8)
+        if buf.size == 0:
+            return None
+        return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    except Exception:
+        return None
+
+
+def encode_jpeg(img):
+    """JPEG bytes with the long side capped at MAX_LONG."""
+    h, w = img.shape[:2]
+    if max(h, w) > MAX_LONG:
+        k = MAX_LONG / max(h, w)
+        img = cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))),
+                         interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    if not ok:
+        raise ValueError("jpeg encode failed")
+    return buf
+
+
+class HashIndex:
+    """All imported dHashes, for a vectorised near-duplicate test."""
+
+    def __init__(self, hashes=()):
+        hashes = list(hashes)
+        self.arr = np.zeros(max(1024, 2 * len(hashes)), np.uint64)
+        self.n = 0
+        for h in hashes:
+            self.add(h)
+
+    def add(self, h):
+        if self.n == len(self.arr):
+            self.arr = np.concatenate([self.arr, np.zeros_like(self.arr)])
+        self.arr[self.n] = np.uint64(h)
+        self.n += 1
+
+    def near(self, h, dist=IMPORT_DIST):
+        if not self.n:
+            return False
+        bits = np.bitwise_count(self.arr[:self.n] ^ np.uint64(h))
+        return bool((bits <= dist).any())
+
+
+def _read_rows(path):
+    if not Path(path).exists():
+        return []
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def _append_row(path, cols, row):
+    path = Path(path)
+    new = not path.exists() or path.stat().st_size == 0
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        if new:
+            w.writeheader()
+        w.writerow({c: row.get(c, "") for c in cols})
+
+
+def write_selection(data):
+    """Rewrite selection.csv from sources.csv (both sources included)."""
+    data = Path(data)
+    rows = _read_rows(data / "sources.csv")
+    tmp = data / "selection.csv.tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=SELECTION_COLS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({"id": r["id"], "artist": r["artist"],
+                        "characters": "", "copyrights": "", "url": r["url"]})
+    os.replace(tmp, data / "selection.csv")
+
+
+def _resolve_ci(folder, name):
+    """Path under folder for `name`, matching each part case-insensitively."""
+    cur = Path(folder)
+    for part in re.split(r"[\\/]+", name):
+        if not part:
+            continue
+        if (cur / part).exists():
+            cur = cur / part
+            continue
+        try:
+            hit = next((e for e in os.listdir(cur)
+                        if e.lower() == part.lower()), None)
+        except OSError:
+            return None
+        if hit is None:
+            return None
+        cur = cur / hit
+    return cur if cur.is_file() else None
+
+
+def _short(img):
+    return min(img.shape[:2])
+
+
+def import_osu(songs, data, quiet=False):
+    songs, data = Path(songs), Path(data)
+    (data / "images").mkdir(parents=True, exist_ok=True)
+    sources_path = data / "sources.csv"
+    manifest_path = data / "osu_manifest.csv"
+    sources = _read_rows(sources_path)
+    manifest = _read_rows(manifest_path)
+    known = {m["sha1"] for m in manifest}
+    next_n = max([int(m["id"]) - OSU_BASE + 1 for m in manifest], default=0)
+    index = HashIndex(int(r["dhash"]) for r in sources if r["dhash"])
+    counts = dict(imported=0, duplicate=0, small=0, unreadable=0,
+                  no_background=0, known=0)
+    seen_files = set()
+    for osu in sorted(songs.glob("*/*.osu")):
+        folder = osu.parent
+        try:
+            text = osu.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            counts["no_background"] += 1
+            continue
+        name = osu_background(text)
+        path = _resolve_ci(folder, name) if name else None
+        if path is None:
+            counts["no_background"] += 1
+            continue
+        if path in seen_files:
+            continue
+        seen_files.add(path)
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            counts["unreadable"] += 1
+            continue
+        sha = hashlib.sha1(raw).hexdigest()
+        if sha in known:
+            counts["known"] += 1
+            continue
+        img = None
+        if raw:
+            try:
+                img = cv2.imdecode(np.frombuffer(raw, np.uint8),
+                                   cv2.IMREAD_COLOR)
+            except Exception:
+                img = None
+        if img is None:
+            counts["unreadable"] += 1
+            continue
+        if _short(img) < MIN_SHORT:
+            counts["small"] += 1
+            continue
+        h = dhash(img)
+        if index.near(h):
+            counts["duplicate"] += 1
+            continue
+        try:
+            buf = encode_jpeg(img)
+        except Exception:
+            counts["unreadable"] += 1
+            continue
+        img_id = OSU_BASE + next_n
+        next_n += 1
+        buf.tofile(str(data / "images" / f"{img_id}.jpg"))
+        index.add(h)
+        known.add(sha)
+        _append_row(manifest_path, MANIFEST_COLS, {
+            "sha1": sha, "id": img_id, "beatmapset": folder.name,
+            "creator": osu_creator(text)})
+        _append_row(sources_path, SOURCE_COLS, {
+            "id": img_id, "source": "osu", "title": folder.name,
+            "dhash": h, "origin": str(path)})
+        counts["imported"] += 1
+    write_selection(data)
+    if not quiet:
+        print("import-osu:", counts)
+    return counts
+
+
+def import_pixiv(src_images, rankings, data, quiet=False):
+    src_images, rankings, data = Path(src_images), Path(rankings), Path(data)
+    from manneko.pipeline.pixiv_ranking import load_works
+    works = load_works(rankings.parent.parent) if rankings.exists() else {}
+    (data / "images").mkdir(parents=True, exist_ok=True)
+    dup_dir = data / "duplicates"
+    sources_path = data / "sources.csv"
+    sources = _read_rows(sources_path)
+    present = {r["id"] for r in sources}
+    index = HashIndex(int(r["dhash"]) for r in sources if r["dhash"])
+    counts = dict(imported=0, duplicate=0, small=0, unreadable=0, present=0)
+    for src in sorted(src_images.glob("*.jpg")):
+        if not src.stem.isdigit():
+            continue
+        if src.stem in present:
+            counts["present"] += 1
+            continue
+        img = read_image(src)
+        if img is None:
+            counts["unreadable"] += 1
+            continue
+        if _short(img) < MIN_SHORT:
+            counts["small"] += 1
+            continue
+        h = dhash(img)
+        if index.near(h):
+            dup_dir.mkdir(parents=True, exist_ok=True)
+            dest = dup_dir / src.name
+            if dest.exists():
+                dest = dup_dir / f"{src.stem}_{src.stat().st_size}.jpg"
+            shutil.move(str(src), str(dest))
+            counts["duplicate"] += 1
+            continue
+        dest = data / "images" / src.name
+        if max(img.shape[:2]) > MAX_LONG:
+            encode_jpeg(img).tofile(str(dest))
+            src.unlink()
+        else:
+            shutil.move(str(src), str(dest))
+        w = works.get(int(src.stem), {})
+        index.add(h)
+        present.add(src.stem)
+        _append_row(sources_path, SOURCE_COLS, {
+            "id": src.stem, "source": "pixiv",
+            "url": f"https://www.pixiv.net/artworks/{src.stem}",
+            "artist": w.get("user_name") or "", "title": w.get("title") or "",
+            "rank": w.get("best_rank", ""),
+            "year": (w.get("first_date") or "")[:4], "dhash": h,
+            "origin": f"https://www.pixiv.net/artworks/{src.stem}"})
+        counts["imported"] += 1
+    write_selection(data)
+    if not quiet:
+        print("import-pixiv:", counts)
+    return counts
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="High-quality library tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("import-pixiv", help="move downloaded pixiv images in")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--src", type=Path, default=ROOT / "data" / "images_pixiv")
+    p.add_argument("--rankings", type=Path,
+                   default=ROOT / "data" / "pixiv" / "rankings.jsonl")
+    p.set_defaults(fn=lambda a: import_pixiv(a.src, a.rankings, a.data))
+    p = sub.add_parser("import-osu", help="import osu! beatmap backgrounds")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--songs", type=Path, required=True)
+    p.set_defaults(fn=lambda a: import_osu(a.songs, a.data))
+    args = ap.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

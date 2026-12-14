@@ -9,14 +9,14 @@ so nothing from here goes into the public build.
 
   python -m manneko.pipeline.pixiv_ranking crawl --start 2025-11-01 --end 2025-11-30
   python -m manneko.pipeline.pixiv_ranking download
-  python -m manneko.pose.estimate_pose data/images_pixiv -o data/pose_pixiv --no-overlays
+  python -m manneko.pose.estimate_pose data_hq/images -o data_hq/pose --no-overlays
   python -m manneko.pipeline.pixiv_ranking report      # yield + data/pixiv/gallery.html
 
 Files (under --data, default data/):
   pixiv/rankings.jsonl   one line per ranking entry (a work appears once per day it ranked)
   pixiv/crawled.txt      ranking pages already fetched
   pixiv/works.csv        the works chosen for download, best rank first
-  images_pixiv/<id>.jpg  first page of each work, pixiv's 1200 px "master" size
+  (download --images, default data_hq/images)/<id>.jpg  first page of each work, pixiv's 1200 px "master" size
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import argparse
 import csv
 import html
 import json
+import os
 import random
 import sys
 import time
@@ -32,6 +33,8 @@ import urllib.error
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
+
+from manneko import ROOT
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 RANKING_URL = "https://www.pixiv.net/ranking.php?mode={mode}&content={content}&date={date}&p={page}&format=json"
@@ -203,7 +206,7 @@ def cmd_download(args):
                          "tags": " ".join(w["tags"] or []),
                          "url": f"https://www.pixiv.net/artworks/{w['illust_id']}"})
 
-    img_dir = args.data / "images_pixiv"
+    img_dir = args.images
     img_dir.mkdir(parents=True, exist_ok=True)
     throttle = Throttle(args.delay)
     todo = [w for w in keep if not (img_dir / f"{w['illust_id']}.jpg").exists()]
@@ -240,16 +243,16 @@ def usable(r: dict, args) -> str | None:
 
 
 def cmd_report(args):
-    pose_csv = args.data / "pose_pixiv" / "results.csv"
+    pose_csv = args.pose / "results.csv"
     if not pose_csv.exists():
         sys.exit(f"{pose_csv} not found. Run: python -m manneko.pose.estimate_pose "
-                 f"{args.data / 'images_pixiv'} -o {args.data / 'pose_pixiv'} --no-overlays")
+                 f"{args.images} -o {args.pose} --no-overlays")
     # From every ranking crawled, not works.csv: a later download with a tighter --max-rank
     # rewrites works.csv, and images already here would lose their rank and date
     meta = {str(i): {**w, "url": f"https://www.pixiv.net/artworks/{i}",
                      "year": w["first_date"][:4]}  # upload timestamps change when a work is edited
             for i, w in load_works(args.data).items()}
-    processed_path = args.data / "pose_pixiv" / "processed.txt"
+    processed_path = args.pose / "processed.txt"
     processed = {Path(p).stem for p in processed_path.read_text(encoding="utf-8").split()} \
         if processed_path.exists() else set()
     with open(pose_csv, encoding="utf-8") as fh:
@@ -293,6 +296,8 @@ def cmd_report(args):
 
     # Gallery: kept images best rank first, face boxes drawn over them
     items = sorted(faces_by_image.items(), key=lambda kv: int(meta.get(kv[0], {}).get("best_rank", 999)))
+    out = args.data / "pixiv" / "gallery.html"
+    img_rel = Path(os.path.relpath(args.images.resolve(), out.parent.resolve())).as_posix()
     cards = []
     for img_id, faces in items:
         m = meta.get(img_id, {})
@@ -302,7 +307,7 @@ def cmd_report(args):
             boxes.append(f'<rect x="{x1}" y="{y1}" width="{x2 - x1}" height="{y2 - y1}"/>'
                          f'<text x="{x1}" y="{y1 - 6}">{float(f["yaw"]):+.0f} / {float(f["pitch"]):+.0f}</text>')
         cards.append(
-            f'<figure data-year="{m.get("year", "")}"><div class="w"><img src="../images_pixiv/{img_id}.jpg" loading="lazy" '
+            f'<figure data-year="{m.get("year", "")}"><div class="w"><img src="{img_rel}/{img_id}.jpg" loading="lazy" '
             f'onload="this.nextElementSibling.setAttribute(\'viewBox\',\'0 0 \'+this.naturalWidth+\' \'+this.naturalHeight)">'
             f'<svg preserveAspectRatio="none">{"".join(boxes)}</svg></div>'
             f'<figcaption>#{m.get("best_rank", "?")} · {m.get("year", "")} · {html.escape(m.get("user_name") or "")} · '
@@ -318,7 +323,6 @@ text{{fill:#4cf;font:bold 28px system-ui}}a{{color:#8bf}}</style>
 Year posted: <select onchange="for(const f of document.querySelectorAll('figure'))f.hidden=this.value&&f.dataset.year!==this.value">
 <option value="">all</option>{"".join(f"<option>{y}</option>" for y in sorted({meta.get(i, {}).get("year", "") for i, _ in items}))}
 </select></p><main>{"".join(cards)}</main>"""
-    out = args.data / "pixiv" / "gallery.html"
     out.write_text(page, encoding="utf-8")
     print(f"\nGallery: {out.resolve()}")
 
@@ -344,12 +348,16 @@ def main():
     p.add_argument("--limit", type=int, default=0, help="only the N best-ranked works")
     p.add_argument("--since", help="only works that first ranked on or after this day, YYYY-MM-DD")
     p.add_argument("--delay", type=float, default=2.0, help="seconds between image requests")
+    p.add_argument("--images", type=Path, default=ROOT / "data_hq" / "images",
+                   help="where downloaded images go (default data_hq/images)")
     p.set_defaults(fn=cmd_download)
 
     p = sub.add_parser("report", help="usable-face yield and a gallery, after estimate_pose")
     p.add_argument("--min-face-score", type=float, default=0.7)
     p.add_argument("--min-points", type=int, default=9)
     p.add_argument("--max-error", type=float, default=0.15)
+    p.add_argument("--images", type=Path, default=ROOT / "data_hq" / "images")
+    p.add_argument("--pose", type=Path, default=ROOT / "data_hq" / "pose")
     p.set_defaults(fn=cmd_report)
 
     args = ap.parse_args()

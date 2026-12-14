@@ -50,3 +50,6 @@ data/pixiv/
 data/images_pixiv/
 data/pose_pixiv/
 .wrangler/
+# High-quality library (pixiv + osu! backgrounds): local only, never published
+data_hq/
+labels_hq/images/
