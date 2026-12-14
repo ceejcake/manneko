@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 
 from manneko.pose import estimate_pose as ep
+from manneko.pipeline.layout import excluded_ids
 from manneko import ROOT
 
 WEB_DIR = ROOT / "web"
@@ -406,7 +407,7 @@ class RefLibrary:
         if not self.csv_path.exists():
             return []
         mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
-                                     self.data_dir / "post_tags.csv")))
+                                     self.data_dir / "post_tags.csv", self.data_dir / "layout.csv")))
         if USE_V4:
             labels = self.review_path.with_name("labels.jsonl")
             baseline = self.data_dir / "pose_v2/results.csv"
@@ -433,9 +434,12 @@ class RefLibrary:
                         if image_id == int(r["id"]) and same_face(box, list(map(float, r["bbox"].split()))):
                             reviewed.add((r["file"], r["face"], r["bbox"]))
                 rows.extend(profile_references(self.data_dir, poses, rows, reviewed))
+                excluded = excluded_ids(self.data_dir)   # comic pages and collages (layout.csv)
                 refs, by_key = [], {}
                 for r in rows:
                     try:
+                        if excluded and int(r["id"]) in excluded:
+                            continue
                         identity = (r.get("file"), r.get("face"), r.get("bbox"))
                         fit = poses.get(identity)
                         evidence = fit or original.get(identity)
@@ -620,6 +624,7 @@ class LabelQueue:
         self.library.review_path = label_dir / "reference_reviews.jsonl"
         self.results_path = data_dir / "pose" / "results.csv"
         self.selection_path = data_dir / "selection.csv"
+        self.layout_path = data_dir / "layout.csv"
         self.image_dir = image_directory(data_dir)
         self.labels_path = label_dir / "labels.jsonl"
         self.skips_path = label_dir / "skipped.jsonl"
@@ -632,7 +637,7 @@ class LabelQueue:
         """All measured dataset faces with a priority score, reloaded when results.csv changes."""
         if not self.results_path.exists():
             return {}
-        mtime = modified(self.results_path), modified(self.fitted)
+        mtime = modified(self.results_path), modified(self.fitted), modified(self.layout_path)
         if mtime == self._mtime:
             return self._faces
 
@@ -648,13 +653,19 @@ class LabelQueue:
             return float(v) if v not in ("", None) else None
 
         poses = fitted_rows(self.fitted)
-        faces = {}
+        excluded = excluded_ids(self.layout_path.parent)   # comic pages and collages (layout.csv)
+        faces, left_out = {}, []
         for r in latest.values():
             file = r["image"].replace("\\", "/")
             stem = Path(file).stem
             if not stem.isdigit() or Path(file).name not in present:
                 continue
             if (num(r["det_score"]) or 0) < self.MIN_FACE_SCORE:
+                continue
+            if int(stem) in excluded:
+                # kept out of the queue only; the shuffle below still counts it, so the
+                # random order of the other faces does not move when an image is excluded
+                left_out.append(f"{int(stem)}_{int(r['face'])}")
                 continue
             r = poses.get((file, r["face"], r["bbox"]), r)
             m = meta.get(stem, {})
@@ -699,8 +710,9 @@ class LabelQueue:
                     reasons.append("rare angle")
             f["score"], f["reasons"] = round(score, 3), reasons
 
-        keys = sorted(faces)
+        keys = sorted([*faces, *left_out])
         random.Random(0).shuffle(keys)
+        keys = [k for k in keys if k in faces]
         self._faces, self._random_order, self._mtime = faces, keys, mtime
         return faces
 

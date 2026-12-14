@@ -414,9 +414,18 @@ def _select(data, pose):
         danbooru_pipeline.DATA = old
 
 
+def tag(data, batch=16):
+    from manneko.pipeline import layout
+    counts = layout.tag_library(Path(data).resolve(), batch)
+    print(f"tag: {counts['tagged']} tagged, {counts['excluded']} of them excluded, "
+          f"{counts['skipped']} already tagged, {counts['unreadable']} unreadable", flush=True)
+    return counts
+
+
 def measure(data, net):
     data = Path(data).resolve()
     template = ROOT / "data" / "template_fitted.json"
+    _run_step("tag", ["-m", "manneko.pipeline.hq", "tag", "--data", data])
     est = ["-m", "manneko.pose.estimate_pose", data / "images"]
     _run_step("estimate_pose", est + ["-o", data / "pose", "--no-overlays"])
     _run_step("estimate_pose (fitted)", est + [
@@ -697,7 +706,11 @@ def main(argv=None):
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--songs", type=Path, required=True)
     p.set_defaults(fn=lambda a: import_osu(a.songs, a.data))
-    p = sub.add_parser("measure", help="poses, crops, network, fusion")
+    p = sub.add_parser("tag", help="mark comic pages and collages (layout.csv)")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--batch", type=int, default=16)
+    p.set_defaults(fn=lambda a: tag(a.data, a.batch))
+    p = sub.add_parser("measure", help="layout tags, poses, crops, network, fusion")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--net", default=None)
     p.set_defaults(fn=lambda a: measure(a.data, a.net or default_net()))

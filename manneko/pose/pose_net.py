@@ -316,6 +316,10 @@ def load_real(pseudo_path: Path | None = None):
         ang, conf = z["angles"], z["conf"]
     stems = np.array([Path(str(f)).stem for f in idx["image"]])
     blocked = np.isin(stems, list(label_image_ids()))
+    from manneko.pipeline.layout import excluded_ids
+    excluded = excluded_ids(DATA)       # comic pages and collages (layout.csv; none without it)
+    if excluded:
+        blocked |= np.isin(stems, [str(i) for i in excluded])
     faces_per_image = {}
     for s in stems:
         faces_per_image[s] = faces_per_image.get(s, 0) + 1
