@@ -20,8 +20,8 @@ Outputs a JSON usable with `estimate_pose.py --template`, and prints before/afte
 validation error and yaw/pitch histograms. Does not touch data/final.csv or data/pose/.
 
 Usage:
-    python fit_template.py                       # ~3000 faces, writes data/template_fitted.json
-    python fit_template.py --limit 500           # quick run
+    python -m manneko.pose.fit_template                       # ~3000 faces, writes data/template_fitted.json
+    python -m manneko.pose.fit_template --limit 500           # quick run
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from scipy.optimize import least_squares
 from scipy.sparse import lil_matrix
 from scipy.spatial.transform import Rotation
 
-import estimate_pose as ep
+from manneko.pose import estimate_pose as ep
 
 NAMES = list(ep.DEFAULT_TEMPLATE)            # 11 points, fixed order
 IDX = {n: i for i, n in enumerate(NAMES)}
@@ -422,7 +422,7 @@ def main() -> None:
     print(histogram_table("Pitch (validation)", val_ang0[:, 1], val_ang1[:, 1]))
     print()
     print(histogram_table("Yaw (validation)", val_ang0[:, 0], val_ang1[:, 0]))
-    print(f"\nNext: python estimate_pose.py data/images -o data/pose_fitted --no-overlays --template {args.out}")
+    print(f"\nNext: python -m manneko.pose.estimate_pose data/images -o data/pose_fitted --no-overlays --template {args.out}")
 
 
 if __name__ == "__main__":

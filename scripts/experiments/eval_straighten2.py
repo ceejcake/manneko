@@ -2,8 +2,9 @@
 import math, sys
 from pathlib import Path
 import numpy as np, torch, torch.nn.functional as F
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import pose_net as pn, pose_fusion as pf
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from manneko.pose import pose_net as pn
+from manneko.pose import pose_fusion as pf
 dev = "cuda:0"; model = pn.load_model("pose_net", dev)
 crops, items = pn.load_human(); truth = np.array([it["truth"] for it in items]); roll = np.abs(truth[:, 2])
 err = lambda rots, t: np.array([pf.gap_deg(tuple(a), tuple(b)) for a, b in zip(pn.matrix_to_angles_np(rots), t)])

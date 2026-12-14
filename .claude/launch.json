@@ -5,7 +5,8 @@
       "name": "head-angle-site",
       "runtimeExecutable": ".venv\\Scripts\\python.exe",
       "runtimeArgs": [
-        "app.py",
+        "-m",
+        "manneko.app",
         "--no-browser",
         "--port",
         "8000"
@@ -16,7 +17,8 @@
       "name": "aspects-check",
       "runtimeExecutable": ".venv\\Scripts\\python.exe",
       "runtimeArgs": [
-        "app.py",
+        "-m",
+        "manneko.app",
         "--no-browser",
         
         "--no-network",

@@ -5,7 +5,7 @@
   /browse.html  Reference browser: rotate a head and see references at that angle,
                 read from data/final.csv (made by danbooru_pipeline.py select).
 
-    python app.py [--port 8000] [--data data] [--no-detector] [--no-browser]
+    python -m manneko.app [--port 8000] [--data data] [--no-detector] [--no-browser]
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ from urllib.parse import parse_qs, unquote
 import cv2
 import numpy as np
 
-import estimate_pose as ep
+from manneko.pose import estimate_pose as ep
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 LABEL_DIR = ROOT / "labels"
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
@@ -142,9 +142,9 @@ class PoseService:
         The combined angles replace entry["pose"]'s yaw/pitch/roll, so the checker starts from
         them; the solver's and the network's own angles are kept beside it for display.
         """
-        import pose_data
-        import pose_fusion
-        import pose_net
+        from manneko.pose import pose_data
+        from manneko.pose import pose_fusion
+        from manneko.pose import pose_net
 
         model, device = self.network
         crops = np.stack([pose_data.cut(img, e["bbox"]) for e in entries])
@@ -160,7 +160,7 @@ class PoseService:
             rows.append(row)
         with self._detector_lock:
             if USE_V4:
-                import pose_v4
+                from manneko.pose import pose_v4
                 angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
             else:
                 rots, gaps = pose_net.predict(model, crops, device)
@@ -1002,14 +1002,14 @@ def load_network(device: str):
     """
     name = "pose_net"
     if USE_V4:
-        from pose_v4 import CHECKPOINT
+        from manneko.pose.pose_v4 import CHECKPOINT
         name = CHECKPOINT
     path = ROOT / "models" / "pose_net" / (name + ".pt")
     if not path.exists():
         print(f"Pose network not found ({path}); live estimates use the landmark solver alone.", flush=True)
         return None
     try:
-        import pose_net
+        from manneko.pose import pose_net
         print(f"Loading pose network on {device} ...", flush=True)
         return pose_net.load_model(name, device), device
     except Exception as err:  # missing timm, unreadable checkpoint: keep the checker usable
@@ -1050,7 +1050,7 @@ def main() -> None:
     if USE_V4 and (SOLVER_ONLY or args.original or args.template):
         ap.error("--v4 requires the fitted template and combined poses")
     if USE_V4 and not (args.data / "pose_v4/results.csv").is_file():
-        ap.error("Run python pose_v4.py before starting --v4")
+        ap.error("Run python -m manneko.pose.pose_v4 before starting --v4")
 
     template = dict(ep.DEFAULT_TEMPLATE)
     fitted = not args.original and args.template is None
@@ -1062,7 +1062,7 @@ def main() -> None:
     detector = network = None
     if not args.no_detector:
         # Use the bundled detector weights without the launchers' environment variables,
-        # so plain "python app.py" works the same as the .bat files.
+        # so plain "python -m manneko.app" works the same as the .bat files.
         if (ROOT / "hf_cache" / "hub").is_dir():
             os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "hf_cache" / "hub"))
             os.environ.setdefault("HF_HUB_OFFLINE", "1")

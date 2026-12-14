@@ -2,7 +2,7 @@
 
 Runs inside Blender, like render_heads.py (whose import/shading/camera code it reuses):
 
-    blender -b --python render_synth.py -- --model character.vrm --frames 1200
+    blender -b --python blender/render_synth.py -- --model character.vrm --frames 1200
 
 Differences from render_heads.py (a fixed evaluation grid of a rigid, floating head):
   * poses are sampled at random, with extra weight on side views and strong tilts;
@@ -30,8 +30,8 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-PROJECT = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROJECT))
+PROJECT = Path(__file__).resolve().parent.parent   # repo root (this script lives in blender/)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_heads as rh  # noqa: E402
 
 

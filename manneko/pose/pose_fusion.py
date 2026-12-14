@@ -19,7 +19,7 @@ import math
 
 import numpy as np
 
-import estimate_pose as ep
+from manneko.pose import estimate_pose as ep
 
 PITCH_BIAS = 3.0      # the solver reads pitch this many degrees too high (renders and human labels agree)
 AGREE = 20.0          # degrees: closer than this, blend

@@ -14,9 +14,9 @@ already separates art styles well, plus the three detail measurements. Each targ
 a ridge regression whose strength is picked by exact leave-one-out error, so the reported
 scores are out-of-sample, compared against the edge score on the same faces.
 
-    .venv-gpu/Scripts/python.exe quality_model.py embed            # once, ~33k crops, a few minutes on the GPU
-    .venv-gpu/Scripts/python.exe quality_model.py train            # cross-validated report per target
-    .venv-gpu/Scripts/python.exe quality_model.py train --write    # also data/quality_pred.csv for every face
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.quality_model embed            # once, ~33k crops, a few minutes on the GPU
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.quality_model train            # cross-validated report per target
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.quality_model train --write    # also data/quality_pred.csv for every face
 
 Needs data/crops/real.npy from `pose_data.py real`. The predictions are not used by the
 site yet; treat the report as the go/no-go. With fewer than ~200 ratings per target the
@@ -33,7 +33,8 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
+from manneko import ROOT
+
 CROPS = ROOT / "data/crops"
 EMBED = ROOT / "data/quality_embed.npz"
 PRED = ROOT / "data/quality_pred.csv"
@@ -57,7 +58,7 @@ def do_embed(args) -> None:
     import torch
     import torch.nn.functional as F
     from safetensors.torch import load_file
-    from pose_net import BACKBONE, normalise
+    from manneko.pose.pose_net import BACKBONE, normalise
 
     crops = np.load(CROPS / "real.npy", mmap_mode="r")
     index = np.load(CROPS / "real_index.npz")

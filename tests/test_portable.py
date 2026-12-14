@@ -1,4 +1,4 @@
-r"""Run with .venv\Scripts\python.exe test_portable.py. Never writes real labels."""
+r"""Run with .venv\Scripts\python.exe -m tests.test_portable. Never writes real labels."""
 import json
 import os
 from pathlib import Path
@@ -6,8 +6,8 @@ import tempfile
 import threading
 from urllib.request import urlopen
 
-import app
-from export_portable import merge_jsonl
+from manneko import app
+from manneko.export_portable import merge_jsonl
 
 
 def main():
@@ -116,7 +116,7 @@ def main():
                     saved = json.loads(request("api/review/" + key))
                     assert saved["correction"]["pitch"] == pitch
                     assert saved["human_confidence"] == confidence
-                from eval_labels import feedback_weight
+                from manneko.eval.eval_labels import feedback_weight
                 assert feedback_weight({}) == feedback_weight({"human_confidence": None}) == .5
                 assert feedback_weight({"human_confidence": 10}) == 1
                 for invalid in (0, 11, True, 3.2):

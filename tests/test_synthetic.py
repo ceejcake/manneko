@@ -4,13 +4,13 @@ Projects the 3D template at known angles into fake 28-point landmarks, then chec
 that the solver recovers those angles and that the signs match the documented
 convention (yaw+ = image right, pitch+ = up, roll+ = clockwise).
 
-    python test_synthetic.py
+    python -m tests.test_synthetic
 """
 
 import numpy as np
 
-from estimate_pose import (DEFAULT_TEMPLATE, angles_to_rotation, camera_matrix,
-                           heuristic_angles, semantic_points, solve_pose)
+from manneko.pose.estimate_pose import (DEFAULT_TEMPLATE, angles_to_rotation, camera_matrix,
+                                        heuristic_angles, semantic_points, solve_pose)
 
 T = {k: np.array(v) for k, v in DEFAULT_TEMPLATE.items()}
 
@@ -51,7 +51,7 @@ def project(points3d, yaw, pitch, roll, K, noise=0.0, rng=None):
 
 
 def check_confidence(K, head):
-    from eval_renders import rotation_error
+    from manneko.eval.eval_renders import rotation_error
 
     rng = np.random.default_rng(124)
     errors = []
@@ -91,10 +91,10 @@ def check_confidence(K, head):
 def check_height(K):
     import cv2
     import json
-    from pathlib import Path
-    from estimate_pose import scaled_template
+    from manneko import ROOT
+    from manneko.pose.estimate_pose import scaled_template
 
-    template = json.loads((Path(__file__).parent / "data/template_fitted.json").read_text())
+    template = json.loads((ROOT / "data/template_fitted.json").read_text())
     for height in (.75, .85, 1.):
         errors = []
         obj = np.array(list(scaled_template(template, height).values()))

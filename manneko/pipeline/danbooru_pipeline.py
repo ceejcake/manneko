@@ -7,15 +7,15 @@ Steps (everything goes into data/):
   1. filter    metadata -> data/candidates.parquet   hard rules: rating, size, tags
   2. sample    candidates -> data/selection.csv      diverse weighted sample with caps
   3. download  selection -> data/images/             only the chosen images
-  4. (pose)    python estimate_pose.py data/images -o data/pose --no-overlays
+  4. (pose)    python -m manneko.pose.estimate_pose data/images -o data/pose --no-overlays
   5. select    pose results -> data/final.csv        keep confident faces + coverage report
 
 Quick test run (~500 images):
-  python danbooru_pipeline.py filter --row-groups 1
-  python danbooru_pipeline.py sample -n 500
-  python danbooru_pipeline.py download
-  python estimate_pose.py data/images -o data/pose
-  python danbooru_pipeline.py select
+  python -m manneko.pipeline.danbooru_pipeline filter --row-groups 1
+  python -m manneko.pipeline.danbooru_pipeline sample -n 500
+  python -m manneko.pipeline.danbooru_pipeline download
+  python -m manneko.pose.estimate_pose data/images -o data/pose
+  python -m manneko.pipeline.danbooru_pipeline select
 
 Requires: pip install pyarrow cheesechaser
 """
@@ -605,16 +605,16 @@ def cmd_tag(args):
 
     if args.process:
         import subprocess
-        here = Path(__file__).resolve().parent
+        from manneko import ROOT
         print("\nMeasuring angles for the new images ...", flush=True)
-        subprocess.run([sys.executable, str(here / "estimate_pose.py"), str(DATA / "images"),
-                        "-o", str(DATA / "pose"), "--no-overlays"], check=True)
+        subprocess.run([sys.executable, "-m", "manneko.pose.estimate_pose", str(DATA / "images"),
+                        "-o", str(DATA / "pose"), "--no-overlays"], check=True, cwd=ROOT)
         cmd_select(argparse.Namespace(pose=str(DATA / "pose"), min_face_score=0.7, min_points=9,
                                       max_error=0.15, keep_ambiguous=False))
     else:
         print("\nNext (only the new images get measured):\n"
-              "  python estimate_pose.py data/images -o data/pose --no-overlays\n"
-              "  python danbooru_pipeline.py select")
+              "  python -m manneko.pose.estimate_pose data/images -o data/pose --no-overlays\n"
+              "  python -m manneko.pipeline.danbooru_pipeline select")
 
 
 def shrink_images(folder: Path, max_side: int) -> None:
@@ -670,7 +670,7 @@ def shrink_images(folder: Path, max_side: int) -> None:
 def cmd_select(args):
     results = Path(args.pose) / "results.csv"
     if not results.exists():
-        sys.exit(f"{results} not found. Run: python estimate_pose.py data/images -o {args.pose} --no-overlays")
+        sys.exit(f"{results} not found. Run: python -m manneko.pose.estimate_pose data/images -o {args.pose} --no-overlays")
 
     meta = {}
     sel = DATA / "selection.csv"

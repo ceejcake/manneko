@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 
 import numpy as np
-import estimate_pose as ep
+from manneko.pose import estimate_pose as ep
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 AXES = ("yaw", "pitch", "roll")
 
 

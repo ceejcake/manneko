@@ -26,10 +26,10 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 
 ## Operating Context
 
-- Runs locally. A Python stdlib HTTP server (`app.py`) serves vanilla JS pages with three.js (`web/vendor/three`), started from numbered Windows `.bat` launchers in a portable folder. Default port 8000, with experimental variants on 8001.
-- `3 - browse references.bat` starts the browser alone with no detector, and it starts instantly. `2 - label faces.bat` also loads the anime face detector, which is slow on CPU.
-- The folder is portable between machines. Labels made on one machine merge back into the original with `export_portable.py merge-back`.
-- The library is built by `danbooru_pipeline.py` from the Danbooru2024 SFW dataset (`deepghs/danbooru2024-sfw`): filter, sample, download, estimate pose, select into `data/final.csv`.
+- Runs locally. A Python stdlib HTTP server (`manneko/app.py`, run as `python -m manneko.app`) serves vanilla JS pages with three.js (`web/vendor/three`), started from numbered Windows `.bat` launchers in `launchers/`. Default port 8000, with experimental variants on 8001.
+- `launchers/3 - browse references.bat` starts the browser alone with no detector, and it starts instantly. `launchers/2 - label faces.bat` also loads the anime face detector, which is slow on CPU.
+- The folder is portable between machines. Labels made on one machine merge back into the original with `python -m manneko.export_portable merge-back`.
+- The library is built by `manneko/pipeline/danbooru_pipeline.py` from the Danbooru2024 SFW dataset (`deepghs/danbooru2024-sfw`): filter, sample, download, estimate pose, select into `data/final.csv`.
 - The learner's loop: set an angle → narrow by tolerance, confidence, detail, face size, rating or search (artist, character, series) → open a face in the viewer, zoom to the face, rotate the view → rate quality or hide the face.
 
 ## Capabilities and Constraints
@@ -37,7 +37,7 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 - **Angle query:** drag the 3D head (Loomis or sphere), sliders and number inputs for yaw/pitch/roll, presets, per-axis tolerances, an option to ignore roll, and an option to include mirrored images. A yaw × pitch coverage map in 10° bins shows where references exist; clicking it jumps to that angle.
 - **Trust signals:** pose confidence (high ≥ 80, medium ≥ 60) and reference quality (face detail: limited, medium or high) are **heuristic ranks, not probabilities**. The UI explains how they are calculated and must keep saying so honestly.
 - **Human review:** corrected angles come from `labels/labels.jsonl`, where the latest matching review wins, and can replace stored estimates in the browser (the "Use corrected angles" toggle). Reviews never rewrite `data/final.csv` and never retrain the detector.
-- **Curation:** quality ratings (Good, Acceptable, Poor) go in `labels/quality.jsonl`. Two per-aspect scores record how the art style affects a face as a reference: Construction (Readable, Partly, Unreadable: can you find the eye line, centre line, brow and jaw?) and Perspective (Turns, Partly, Front-on: do the features turn with the head, or are they drawn front-on? Stored as aspect "proportions"). They go in `labels/aspects.jsonl` and train `quality_model.py`, a style-aware quality predictor that is not shown in the site yet. Hide and restore go in `labels/reference_reviews.jsonl`. Removing a face never deletes image files.
+- **Curation:** quality ratings (Good, Acceptable, Poor) go in `labels/quality.jsonl`. Two per-aspect scores record how the art style affects a face as a reference: Construction (Readable, Partly, Unreadable: can you find the eye line, centre line, brow and jaw?) and Perspective (Turns, Partly, Front-on: do the features turn with the head, or are they drawn front-on? Stored as aspect "proportions"). They go in `labels/aspects.jsonl` and train `manneko/pipeline/quality_model.py`, a style-aware quality predictor that is not shown in the site yet. Hide and restore go in `labels/reference_reviews.jsonl`. Removing a face never deletes image files.
 - **Keyboard-heavy labeling:** Enter saves, S skips, X removes, [ and ] rotate, D dims, L switches between Loomis and sphere, 1–3 rate quality, 4–6 score construction, 7–9 score perspective, and Shift+digit sets angle confidence.
 - Side views from 70° to 90° are fitted estimates, not verified poses, and must be labeled that way.
 - **Terminology:** yaw (positive means turned to image right), pitch (positive means looking up), roll (positive means tilted clockwise). Also: Loomis head, sphere, landmarks, template fit, prediction ghost, pose confidence, reference quality / face detail.
@@ -47,9 +47,9 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 ## Evidence on Hand
 
 - About 30,371 images in `data/images` (long side ≤ 1024 px). There are 25,025 references in `data/final.csv`.
-- At export there were 65 labels and 9 skips (`export_info.json`). That is far too few to claim an accuracy figure.
-- `eval_labels.py` and `eval_renders.py` compare pose variants on saved labels and on Blender renders. The renders are only on the original machine.
-- Since 2026-12-12 the browser's angles come from two estimators combined (`data/pose_v2/results.csv`): the landmark solver and an image-based pose network. Pose confidence is now driven mainly by how closely the two agree. `README.txt` ("Combined pose estimate") has the method and measurements; `tools/logs/eval_final.txt` has the raw numbers.
+- At export there were 65 labels and 9 skips (`data/export_info.json`). That is far too few to claim an accuracy figure.
+- `manneko/eval/eval_labels.py` and `manneko/eval/eval_renders.py` compare pose variants on saved labels and on Blender renders. The renders are only on the original machine.
+- Since 2026-12-12 the browser's angles come from two estimators combined (`data/pose_v2/results.csv`): the landmark solver and an image-based pose network. Pose confidence is now driven mainly by how closely the two agree. `README.md` ("Combined pose estimate") has the method and measurements; `tools/logs/eval_final.txt` has the raw numbers.
 - Measured on 80 human labels and on rendered 3D characters the network never saw: side views and strong tilts improved a lot, easy front-facing faces are about the same. Up-tilt ("from below") results remain the least trustworthy, because short, big-eyed faces can read as looking up. These are internal measurements on small sets, not a publishable accuracy figure.
 - Practice features (opened marks, a saved set, timed practice) live in `web/practice.js` and are stored per browser; there are no accounts.
 - There are no user testimonials, published accuracy benchmarks, user counts or press. Future work must not invent any of them, or present confidence ranks as accuracy.

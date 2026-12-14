@@ -197,11 +197,11 @@ function showEmptyLibrary(source) {
   $("empty").hidden = false;
   $("empty").innerHTML = `No references found in <code>${escapeHtml(source)}</code>.<br>
     Build them with the pipeline, then reload this page:<br>
-    <code>python danbooru_pipeline.py filter --row-groups 1</code><br>
-    <code>python danbooru_pipeline.py sample -n 500</code><br>
-    <code>python danbooru_pipeline.py download</code><br>
-    <code>python estimate_pose.py data/images -o data/pose --no-overlays</code><br>
-    <code>python danbooru_pipeline.py select</code>`;
+    <code>python -m manneko.pipeline.danbooru_pipeline filter --row-groups 1</code><br>
+    <code>python -m manneko.pipeline.danbooru_pipeline sample -n 500</code><br>
+    <code>python -m manneko.pipeline.danbooru_pipeline download</code><br>
+    <code>python -m manneko.pose.estimate_pose data/images -o data/pose --no-overlays</code><br>
+    <code>python -m manneko.pipeline.danbooru_pipeline select</code>`;
 }
 
 // How far a head is turned in the picture plane (degrees, clockwise): the tilt of its eye

@@ -6,8 +6,8 @@ with each template, and prints:
   - bias = mean signed error (estimate - truth); the pitch bias is the pitch-zero offset,
   - errors by true-yaw bin.
 
-    python eval_renders.py                                  # every set in data/renders/
-    python eval_renders.py data/renders/AvatarSample_A --template my_template.json
+    python -m manneko.eval.eval_renders                                  # every set in data/renders/
+    python -m manneko.eval.eval_renders data/renders/AvatarSample_A --template my_template.json
 
 Landmarks are cached in <set>/landmarks.npz; per-frame results go to <set>/eval.csv.
 """
@@ -23,8 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
-from estimate_pose import (DEFAULT_TEMPLATE, angles_to_rotation, camera_matrix, read_image,
-                           semantic_points, solve_pose)
+from manneko.pose.estimate_pose import (DEFAULT_TEMPLATE, angles_to_rotation, camera_matrix, read_image,
+                                        semantic_points, solve_pose)
 
 AXES = ("yaw", "pitch", "roll")
 
@@ -167,7 +167,7 @@ def main() -> None:
     sets = args.sets or sorted(p.parent for p in Path("data/renders").glob("*/labels.csv")
                                if p.parent.name != "placeholder")
     if not sets:
-        raise SystemExit("No render sets found (folders with labels.csv). Run render_heads.py first.")
+        raise SystemExit("No render sets found (folders with labels.csv). Run blender/render_all.py (or blender/render_heads.py in Blender) first.")
 
     all_rows: dict[str, dict[str, list[dict]]] = {}
     health: dict[str, list[str]] = {}

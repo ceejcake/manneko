@@ -2,9 +2,9 @@
 
 Runs inside Blender (tested with 5.2):
 
-    blender -b --python render_heads.py -- --model path/to/character.vrm
-    blender -b scene.blend --python render_heads.py --          # model already in the .blend
-    blender -b --python render_heads.py -- --placeholder        # built-in test head, no model needed
+    blender -b --python blender/render_heads.py -- --model path/to/character.vrm
+    blender -b scene.blend --python blender/render_heads.py --          # model already in the .blend
+    blender -b --python blender/render_heads.py -- --placeholder        # built-in test head, no model needed
 
 Writes data/renders/<name>/*.png, labels.csv (file, yaw, pitch, roll) and check/ with one
 frame per axis (yaw +30, pitch +30, roll +30) to confirm the sign convention by eye.
@@ -37,7 +37,7 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
 
-PROJECT = Path(__file__).resolve().parent
+PROJECT = Path(__file__).resolve().parent.parent   # repo root (this script lives in blender/)
 
 # Head-frame axes of estimate_pose (OpenCV: x = image right, y = down, z = away from viewer)
 # expressed in Blender world axes, for a head facing -Y with the camera on the -Y side.

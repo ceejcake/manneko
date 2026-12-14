@@ -12,9 +12,9 @@ landmark model over the same box:
 
 All landmarks are returned in original image pixels.
 
-    python landmark_cache.py library            # every face in data/pose*/results.csv + final.csv
-    python landmark_cache.py labels             # faces in labels/labels.jsonl
-    python landmark_cache.py renders            # data/renders/*/ (detects the face box first)
+    python -m manneko.pose.landmark_cache library            # every face in data/pose*/results.csv + final.csv
+    python -m manneko.pose.landmark_cache labels             # faces in labels/labels.jsonl
+    python -m manneko.pose.landmark_cache renders            # data/renders/*/ (detects the face box first)
 
 Outputs: data/landmarks/{library,labels}.npz and data/renders/<set>/landmarks_tta.npz
 """
@@ -34,7 +34,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
+from manneko import ROOT
+
 os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "hf_cache/hub"))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 

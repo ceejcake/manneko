@@ -7,10 +7,11 @@
   merge-back  Run at home: bring labels and skips made in the copy back into this project.
               Quality and aspect ratings get their face boxes scaled back to the full-size
               images (and matched to this project's own boxes). Works on a git clone of the
-              copy too: the copy's images aren't needed, only its labels and export_info.json.
+              copy too: the copy's images aren't needed, only its labels and data/export_info.json
+              (export_info.json at the top of copies made before the 2026-12-13 reorganisation).
 
-    python export_portable.py export C:/Users/me/face-angle-portable [--zip]
-    python export_portable.py merge-back C:/Users/me/face-angle-portable
+    python -m manneko.export_portable export C:/Users/me/face-angle-portable [--zip]
+    python -m manneko.export_portable merge-back C:/Users/me/face-angle-portable
 
 Requires: pip install opencv-python-headless numpy pillow
 """
@@ -33,17 +34,16 @@ import cv2
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent
+from manneko import ROOT
+
 DATA = ROOT / "data"
 LABELS = ROOT / "labels"
 HF_HUB = Path.home() / ".cache" / "huggingface" / "hub"
 DETECTOR_REPOS = ["models--hysts--anime-face-detector-yolov3", "models--hysts--anime-face-detector-hrnetv2"]
 
-CODE = ["app.py", "estimate_pose.py", "danbooru_pipeline.py", "fit_template.py", "test_synthetic.py", "eval_labels.py", "test_portable.py", "scan_detail.py",
-        "render_heads.py", "render_all.py", "eval_renders.py", "export_portable.py",
-        # Combined solver + network estimate (2026-12-12): needed by app.py for live estimates.
-        "pose_net.py", "pose_fusion.py", "pose_data.py", "landmark_cache.py", "fuse_pose.py", "pose_lab.py",
-        "eval_fusion.py", "render_synth.py"]
+# Code folders copied whole (manneko/ holds the app and the pose estimators it needs live).
+CODE_DIRS = ["manneko", "blender", "tests"]
+INFO = Path("data") / "export_info.json"   # where an export records itself (see info_path)
 DATA_FILES = ["selection.csv", "candidates.parquet", "popularity.json", "template_fitted.json"]
 # Pose results folders: results.csv (bbox column) + processed.txt, image names rewritten to .jpg.
 POSE_DIRS = ["pose", "pose_fitted", "pose_v2"]
@@ -67,10 +67,11 @@ pyarrow==25.0.1
 cheesechaser==0.2.2
 """
 
+# Written into launchers/, so they step up to the copy's top folder first.
 BAT_HEADER = r"""@echo off
-cd /d "%~dp0"
+cd /d "%~dp0.."
 rem Use the bundled face detector weights; never try to download them.
-set "HF_HUB_CACHE=%~dp0hf_cache\hub"
+set "HF_HUB_CACHE=%CD%\hf_cache\hub"
 set "HF_HUB_OFFLINE=1"
 setlocal
 set "PY=.venv\Scripts\python.exe"
@@ -105,22 +106,22 @@ echo Done. Start the app with "2 - label faces.bat" or "3 - browse references.ba
 pause
 """,
     "2 - label faces.bat": APP_HEADER + r"""echo Loading the face detector (first start can take a minute) ...
-"%PY%" app.py
+"%PY%" -m manneko.app
 pause
 """,
     "6 - adaptive face height.bat": APP_HEADER + r"""echo Estimating compact facial proportions ...
-"%PY%" app.py --adaptive
+"%PY%" -m manneko.app --adaptive
 pause
 """,
     "5 - test robust poses.bat": APP_HEADER + r"""echo Testing robust pose refinement on port 8001 ...
-"%PY%" app.py --robust --port 8001
+"%PY%" -m manneko.app --robust --port 8001
 pause
 """,
     "4 - test weighted poses.bat": APP_HEADER + r"""echo Testing landmark confidence weighting ...
-"%PY%" app.py --weighted
+"%PY%" -m manneko.app --weighted
 pause
 """,
-    "3 - browse references.bat": APP_HEADER + r""""%PY%" app.py --no-detector
+    "3 - browse references.bat": APP_HEADER + r""""%PY%" -m manneko.app --no-detector
 pause
 """,
 }
@@ -134,25 +135,25 @@ Images: {n_images:,} (long side at most {max_side} px). Labels at export: {n_lab
 
 Setup (once)
   1. Install Python 3.13 or 3.12 from python.org (tick "Add python.exe to PATH").
-  2. Double-click "1 - setup (run once).bat". It installs dependencies in .venv.
+  2. Double-click launchers\\"1 - setup (run once).bat". It installs dependencies in .venv.
      Run setup again after moving the folder to a different PC.
 
 Use
-  "2 - label faces.bat"         pose checker + label queue (needs the face detector).
-                                Without a GPU each image takes a second or two.
-  "3 - browse references.bat"   reference browser only; starts instantly.
+  launchers\\"2 - label faces.bat"         pose checker + label queue (needs the face detector).
+                                          Without a GPU each image takes a second or two.
+  launchers\\"3 - browse references.bat"   reference browser only; starts instantly.
   The page opens at http://127.0.0.1:8000/
 
 Bring your labels home
-  Copy this whole folder back (or just its labels folder plus export_info.json),
-  then on the home computer run:
-      python export_portable.py merge-back "<path to this folder>"
+  Copy this whole folder back (or just its labels folder plus data\\export_info.json),
+  then on the home computer run, from the project folder:
+      python -m manneko.export_portable merge-back "<path to this folder>"
   Quality and aspect ratings made here store face boxes in the smaller images' pixels;
   merge-back scales them back to the full-size images. Angles are unaffected.
 
 What's not included
   Debug overlays, thumbnails (rebuilt automatically), Blender renders, logs,
-  data/template_fit (landmark cache in full-size pixels; fit_template.py rebuilds it).
+  data/template_fit (landmark cache in full-size pixels; manneko/pose/fit_template.py rebuilds it).
 """
 
 
@@ -311,12 +312,13 @@ def cmd_export(args) -> None:
         if (DATA / name).exists():
             shutil.copy2(DATA / name, out / "data" / name)
 
-    from scan_detail import main as measure_detail
+    from manneko.pipeline.scan_detail import main as measure_detail
     measure_detail(out / "data")
     print("Copying code, web pages and labels ...", flush=True)
-    for name in CODE:
+    for name in CODE_DIRS:
         if (ROOT / name).exists():
-            shutil.copy2(ROOT / name, out / name)
+            shutil.copytree(ROOT / name, out / name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copytree(ROOT / "web", out / "web", dirs_exist_ok=True)
     if (ROOT / POSE_NET).exists():
         (out / POSE_NET).parent.mkdir(parents=True, exist_ok=True)
@@ -337,12 +339,13 @@ def cmd_export(args) -> None:
 
     n_labels = count_lines(LABELS / "labels.jsonl")
     (out / "requirements.txt").write_text(REQUIREMENTS, encoding="utf-8")
+    (out / "launchers").mkdir(exist_ok=True)
     for name, text in START_FILES.items():
-        (out / name).write_text(text, encoding="utf-8", newline="\r\n")
+        (out / "launchers" / name).write_text(text, encoding="utf-8", newline="\r\n")
     (out / "README.txt").write_text(README.format(
         date=datetime.now().strftime("%Y-%m-%d"), source=ROOT, n_images=len(images), max_side=args.max_side,
         n_labels=n_labels), encoding="utf-8")
-    (out / "export_info.json").write_text(json.dumps({
+    (out / INFO).write_text(json.dumps({
         "exported": datetime.now().isoformat(timespec="seconds"), "source": str(ROOT),
         "max_side": args.max_side, "images": len(images),
         "labels_at_export": n_labels, "skips_at_export": count_lines(LABELS / "skipped.jsonl"),
@@ -480,9 +483,14 @@ class HomePixels:
                     portable={"file": rec.get("file"), "bbox": bbox}), how
 
 
+def info_path(src: Path) -> Path:
+    """A copy's export_info.json: data/ since the 2026-12-13 reorganisation, the top folder before."""
+    return src / INFO if (src / INFO).exists() else src / "export_info.json"
+
+
 def export_time_ns(src: Path) -> int | None:
     try:
-        info = json.loads((src / "export_info.json").read_text(encoding="utf-8"))
+        info = json.loads(info_path(src).read_text(encoding="utf-8"))
         return int(datetime.fromisoformat(info["exported"]).timestamp() * 1e9)
     except (ValueError, KeyError, OSError):
         return None
@@ -539,9 +547,9 @@ def cmd_merge_back(args) -> None:
     src = Path(args.portable).resolve()
     if src == ROOT:
         sys.exit("That's this project. Pass the portable copy's folder.")
-    if not (src / "export_info.json").exists():
-        sys.exit(f"{src} doesn't look like a portable copy (no export_info.json).")
-    info = json.loads((src / "export_info.json").read_text(encoding="utf-8"))
+    if not info_path(src).exists():
+        sys.exit(f"{src} doesn't look like a portable copy (no data/export_info.json).")
+    info = json.loads(info_path(src).read_text(encoding="utf-8"))
     home = HomePixels(src, int(info.get("max_side", 1024)))
     since_ns = export_time_ns(src)
     added = merge_jsonl(src / "labels" / "labels.jsonl", LABELS / "labels.jsonl")

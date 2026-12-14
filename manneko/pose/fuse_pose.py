@@ -10,7 +10,7 @@ and these columns are added:
     conf, source (both | network | solver), gap (solver vs network, degrees), flip_gap,
     reasons, solver_yaw/pitch/roll, net_yaw/pitch/roll
 
-    python fuse_pose.py             # either environment; needs no GPU
+    python -m manneko.pose.fuse_pose             # either environment; needs no GPU
 """
 
 from __future__ import annotations
@@ -22,10 +22,10 @@ from pathlib import Path
 
 import numpy as np
 
-import estimate_pose as ep
-import pose_fusion as pf
+from manneko.pose import estimate_pose as ep
+from manneko.pose import pose_fusion as pf
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 EXTRA = ["conf", "source", "gap", "flip_gap", "reasons", "solver_yaw", "solver_pitch", "solver_roll",
          "net_yaw", "net_pitch", "net_roll"]
 

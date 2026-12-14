@@ -1,249 +1,364 @@
-Head angle references: portable copy
-====================================
+# Manneko
 
-Exported 2026-12-12 from C:\Users\ceejc\OneDrive\Desktop\face angle detector
-Images: 30,371 (long side at most 1024 px). Labels at export: 65.
+<!-- TODO: one-line pitch, e.g. "Find anime drawings of a head at exactly the angle you need to draw." -->
+Head-angle references for anime drawing: search a library of Danbooru illustrations by head yaw,
+pitch and roll, and check or correct the estimated angle on a 3D head.
 
-Setup (once)
-  1. Install Python 3.13 or 3.12 from python.org (tick "Add python.exe to PATH").
-  2. Double-click "1 - setup (run once).bat". It installs dependencies in .venv.
-     Run setup again after moving the folder to a different PC.
+<!-- TODO: hero screenshot of the reference browser -->
+![Reference browser](docs/images/browse.png)
 
-Use
-  "2 - label faces.bat"         pose checker + label queue (needs the face detector).
-                                Without a GPU each image takes a second or two.
-  "3 - browse references.bat"   reference browser only; starts instantly.
-  The page opens at http://127.0.0.1:8000/
+- **Public beta:** [hyoseong.dev/manneko](https://hyoseong.dev/manneko) (reference browser only)
+- **Status:** <!-- TODO: e.g. "early beta, local tools are Windows-first" -->
 
-Bring your labels home
-  Copy this whole folder back (or just its labels folder plus export_info.json),
-  then on the home computer run:
-      python export_portable.py merge-back "<path to this folder>"
-  Quality and aspect ratings made here store face boxes in the smaller images' pixels;
-  merge-back scales them back to the full-size images. Angles are unaffected.
-  (merge-back from before 2026-12-12 evening copied them unscaled; the new one
-  replaces such copies and keeps a labels/*.before-merge-* backup.)
+## Contents
 
-GitHub copy (private repo ceejcake/manneko, added 2026-12-12; named head-angle-ref until the rename)
-  The repo holds the code, launchers, web/, labels/ (the .jsonl files plus
-  labels/images, which the pose labels point at), the small data tables
-  (final.csv, selection.csv, candidates.parquet, pose_v2/ results, aesthetic.csv ...)
-  and tools/logs. Not in git (see .gitignore): images, thumbs, crops, synthetic
-  renders, both virtual environments, Blender, the VRM samples and models/.
-  - models/pose_net/pose_net.pt: download it from the repo's "pose-net-v2" release
-    and put it back at that path.
-  - models/wd-convnext-tagger-v3, models/anime_aesthetic, models/waifu_scorer_v3:
-    re-download from Hugging Face (SmilingWolf/wd-convnext-tagger-v3,
-    deepghs/anime_aesthetic swinv2pv3_v0_448_ls0.2_x, Eugeoter/waifu-scorer-v3).
-  - Face boxes in the ratings and tables here are in this copy's 1024 px images.
-    On the computer with the full-size images, clone into a NEW folder and run, from
-    the home project:  python export_portable.py merge-back "<the clone>"
-    (with this version of export_portable.py; merge-back doesn't need the clone's
-    images). Don't copy the clone's data tables over the home folder's own.
+- [Features](#features)
+- [Quick start (Windows)](#quick-start-windows)
+- [Using Manneko](#using-manneko)
+- [How the angles are estimated](#how-the-angles-are-estimated)
+- [Repository layout](#repository-layout)
+- [Data and model weights](#data-and-model-weights)
+- [Development](#development)
+- [Portable copies](#portable-copies)
+- [License and credits](#license-and-credits)
 
-What's not included
-  Debug overlays, thumbnails (rebuilt automatically), Blender renders, logs,
-  data/template_fit (landmark cache in full-size pixels; fit_template.py rebuilds it).
+## Features
 
-Pose estimates and feedback
-  The app uses data/template_fitted.json when present. The browser and queue
-  read data/pose_v2/results.csv when it exists (solver + pose network, see the
-  last section), otherwise data/pose_fitted/results.csv. Start app.py with
-  --solver-only to go back to the landmark solver's angles.
-  Other entries retain their original estimates. Run .venv/Scripts/python.exe
-  app.py --original to compare. Offline detection uses the HF_HUB_CACHE and
-  HF_HUB_OFFLINE settings in the labeling launcher.
-  Run .venv/Scripts/python.exe eval_labels.py to compare templates on saved
-  random labels. These edits start from predictions and can favor that model.
-  Saving labels does not retrain the detector or rewrite the reference CSV.
+<!-- TODO: short list with a small image or GIF per feature -->
 
-Experimental confidence weighting
-  Stop the other server before launching "4 - test weighted poses.bat".
-  This weights live pose refinement and overlay placement. The usual launcher
-  keeps equal weights. Neither changes existing reference angles.
-  For independent validation on the original machine with data/renders, run
-  python eval_renders.py --compare-weighted (regenerates each set's eval.csv).
-  For batches use estimate_pose.py --weighted with a fresh output directory.
+- **Reference browser:** filter tens of thousands of faces by yaw, pitch and roll, set the angle on a
+  3D head, and get the closest drawings.
+- **Pose checker:** upload any drawing, see the detected landmarks and the estimated angle on a
+  Loomis or sphere head, and correct it.
+- **Review queues:** low-confidence review, quality ratings and per-aspect ratings for curating the library.
+- **Practice:** timed practice through the current results, saved drawings, "new to me" sorting.
 
-Experimental robust fitting
-  "5 - test robust poses.bat" runs on port 8001. It downweights landmarks
-  with unusually large projection errors. Both servers share the same labels
-  and skips. Use only one queue for saving at a time.
-  --robust works independently or together with --weighted in app.py and
-  estimate_pose.py. Use eval_renders.py --compare-weighted --compare-robust
-  to evaluate all variants on the original render sets.
+<!-- TODO: screenshot of the pose checker -->
+![Pose checker](docs/images/checker.png)
 
-Adaptive height and profiles
-  Launcher 6 enables --adaptive for live estimates. A face height chip appears
-  when a more compact template reduces tilt and improves landmark alignment.
-  Launcher 2 keeps the rigid baseline. Stored CSV pitches are unchanged.
-  The browser includes additional fitted 70-90 degree side views with at least
-  six points, marked by landmark count. They are estimates, not verified poses.
-  eval_renders.py --compare-adaptive compares both fits on rendered models.
+## Quick start (Windows)
 
-Reference review
-  Browser confidence ranks stored estimates using template fit, landmark count,
-  ambiguity, disagreement with the 2D yaw estimate and face detection score.
-  High starts at 80 and medium at 60. These are heuristic ranks, not probabilities.
-  Face detail uses the short side of the visible crop, its share of image area,
-  and edge strength at 128 px. Limited means under 120 px, 1.5% area or 10 edge
-  units. High requires 220 px, 5% area and 14 units. These proxies can underrate
-  soft styles and overrate noise. Run .venv/Scripts/python.exe scan_detail.py
-  after replacing images or updating pose boxes, then reload the browser.
-  Hide face and Restore face append to labels/reference_reviews.jsonl.
-  Low-confidence queues omit hidden, skipped and labeled items. Review labels
-  are recorded in labels/labels.jsonl and do not rewrite the stored angles.
+1. Install Python 3.13 or 3.12 from python.org (tick "Add python.exe to PATH").
+2. Double-click `launchers/1 - setup (run once).bat`. It installs the dependencies in `.venv`.
+   Run setup again after moving the folder to a different PC.
+3. Start one of the launchers:
 
-Human review
-  Open browse.html and select Start low-confidence review, or open a face
-  and choose Review pose. Adjust the original orientation, even for mirrored
-  search results. Enter saves. S skips in a queue. Use Edit review to revise.
-  Clear, uncertain, hard and direct reviews can update browser matches when
-  the face and image match. New corrections are appended to labels/labels.jsonl.
-  The latest matching review wins. The CSV and detector weights are unchanged.
-  Random test labels stay separate. Confidence continues to rate the baseline.
-  Use Reviewed only and turn off Use corrected angles for comparison.
+| Launcher | What it starts |
+|---|---|
+| `launchers/2 - label faces.bat` | Pose checker + label queue (loads the face detector; without a GPU each image takes a second or two) |
+| `launchers/3 - browse references.bat` | Reference browser only; starts instantly |
+| `launchers/4 - test weighted poses.bat` | Experimental landmark confidence weighting |
+| `launchers/5 - test robust poses.bat` | Experimental robust fitting, port 8001 |
+| `launchers/6 - adaptive face height.bat` | Experimental adaptive face height |
+| `launchers/7 - preview v4.bat` | v4 pose estimates, port 8004 (GPU environment) |
 
-Quality reviews
-  In a pose queue, 1 Good, 2 Acceptable and 3 Poor save independently of the
-  pose. Enter saves the pose. S skips the pose and preserves the rating.
-  In the browser, Rate quality only shuffles visible, measured, unrated faces
-  across all angles. Rating advances, S defers, Left goes back. Clear removes
-  the current rating. My rating filters your choices independently of the
-  automatic detail estimate. Poor does not hide a face.
-  Ratings are stored in labels/quality.jsonl. Latest timestamp wins.
+The page opens at http://127.0.0.1:8000/. From a terminal in the repo root the same server is:
 
-Checker shortcuts
-  [ and ] turn the image a quarter turn and rerun detection. Original restores
-  the initial view. Labels use the original image coordinate system. Rotation
-  in the browser viewer is for inspection only. Image files are never rotated.
-  D dims the reference to 35% or restores brightness. L switches Sphere/Loomis.
+```powershell
+.venv\Scripts\python.exe -m manneko.app                  # checker + browser
+.venv\Scripts\python.exe -m manneko.app --no-detector    # browser only
+```
 
-My angle confidence
-  Optional 1-10 rating saved with the pose. Shift + 1 through 9, Shift + 0
-  for 10, or click the scale. Clear removes the rating on the next save.
-  Stored as human_confidence in labels/labels.jsonl. Older records and missing
-  values stay unrated. eval_labels.py reports both ordinary and weighted mean
-  absolute error. Weight is rating / 10, with 0.5 for unrated examples.
-  Use --reviews for development labels, separate from the random test set.
-  Weighting does not change the saved angles or train the detector.
+The library images are not in git (see [Data and model weights](#data-and-model-weights)).
 
-Quick removal
-  X removes the current face from the visible library and future review queues.
-  Undo remove restores the last removal in this tab. In the reference browser,
-  Hidden only shows removed browser faces for later restoration. Removal leaves
-  original images, quality ratings and pose labels intact.
+## Using Manneko
 
+### Reference browser
 
-Combined pose estimate (added 2026-12-12)
-  Two estimators now feed the browser:
-    solver    landmarks + 3D template (estimate_pose.py), as before.
-    network   pose_net.py, a ConvNeXt that looks at the whole head crop. It
-              starts from SmilingWolf/wd-convnext-tagger-v3 (Apache-2.0) and is
-              trained on rendered 3D heads with exact angles, on real drawings
-              where the solver is confident (yaw and roll only), and on
-              Danbooru "profile" tags. Human labels are never trained on.
-  pose_fusion.py combines them: within 20 degrees of each other they are
-  blended; further apart, or when landmarks fail, the network is used. Their
-  agreement drives the 0-100 confidence. Still a rank, not a probability.
-  fuse_pose.py writes data/pose_v2/results.csv. It keeps every column of the
-  solver table and adds conf, source, gap, reasons and both raw estimates.
-  Nothing in data/pose, data/pose_fitted or data/final.csv is changed.
+<!-- TODO: screenshot of the filters and the 3D head -->
 
-  Measured (tools/logs/eval_final.txt, rotation error in degrees):
-    80 human labels            solver 14.4 mean, 13% over 30, 4 with no pose
-                               combined 10.4 mean, 2% over 30, none missing
-    faces you corrected (55)   solver 20.8 mean -> combined 12.7
-    unseen 3D characters (207) solver 14.3 mean, 28 with no pose
-                               combined 6.1 mean
-    side views, yaw 70+ (29)   solver 25.1 mean, 9 with no pose -> 7.8
-  Labels start from the solver's prediction, so they favour the solver; the
-  real gain on drawings is probably larger than the label numbers show. On
-  easy front-facing faces the two are about equal.
-  Danbooru "profile" faces read as side views (yaw 60+): 23% before, 89% now.
+- Browser confidence ranks stored estimates. Since 2026-12-12 it is driven mainly by how closely the
+  landmark solver and the pose network agree (see below). High starts at 80 and medium at 60. These
+  are ranks, not probabilities.
+- Face detail uses the short side of the visible crop, its share of image area, and edge strength at
+  128 px. Limited means under 120 px, 1.5% area or 10 edge units; High requires 220 px, 5% area and
+  14 units. These proxies can underrate soft styles and overrate noise. Run
+  `python -m manneko.pipeline.scan_detail` after replacing images or updating pose boxes, then reload.
+- Hide face and Restore face append to `labels/reference_reviews.jsonl`.
 
-  Known weak spot: pitch on real drawings. Short, big-eyed faces can still
-  read as looking up when both estimators agree, so "from below" results are
-  the least trustworthy. Looking-down and side-view results hold up well.
-  More human labels on tilted heads are what would fix this.
+### Practice
 
-  Rebuild (GPU environment, .venv-gpu; Blender is in tools/):
-    bash tools/render_synth_all.sh ; bash tools/render_synth2_all.sh
-    .venv-gpu/Scripts/python.exe pose_data.py real     (also: labels, synth,
-                                                        synth --set synth2)
-    .venv-gpu/Scripts/python.exe pose_net.py train --name v3 --pseudo-axes yr
-    .venv-gpu/Scripts/python.exe eval_fusion.py --name v3
-    copy models/pose_net/v3.pt to models/pose_net/pose_net.pt, then
-    .venv-gpu/Scripts/python.exe pose_net.py predict
-    .venv/Scripts/python.exe fuse_pose.py
-  Do not render and train at the same time: both need the 8 GB of GPU memory.
-  The live Pose checker (launcher 2) uses both estimators too. Predicted is
-  their combination; chips show the solver's and the network's own angles,
-  how far apart they are, and the confidence. A face whose landmarks fail
-  now opens turned to the network's estimate instead of facing front. Saved
-  labels record "estimator": "solver+network". Start app.py with --no-network
-  for the solver alone. It needs timm (in requirements.txt; rerun setup on a
-  PC that was set up before) and models/pose_net/pose_net.pt, and falls back
-  to the solver alone when either is missing. About 0.2 s extra per face on CPU.
+Kept in this browser only; there are no accounts yet.
 
-Practice (added 2026-12-12, web/practice.js)
-  Kept in this browser only; there are no accounts yet.
-  Opening a drawing marks it Opened. Sort > "New to me, most confident first"
-  puts unopened, high-confidence drawings first. Practice > Hide drawings
-  I've opened removes them. Save (or B) in the viewer keeps a drawing;
-  Practice > Saved only shows that set. Start timed practice steps through
-  the current results with a countdown: Space pauses, arrows move, Esc ends.
+- Opening a drawing marks it Opened. Sort > "New to me, most confident first" puts unopened,
+  high-confidence drawings first. Practice > Hide drawings I've opened removes them.
+- Save (or B) in the viewer keeps a drawing; Practice > Saved only shows that set.
+- Start timed practice steps through the current results with a countdown: Space pauses, arrows
+  move, Esc ends.
 
-Straightened faces (added 2026-12-12, optional, off by default)
-  A display aid, not part of the estimate. Range > "Straighten tilted faces"
-  or the viewer's Straighten button turns grid crops and the viewer's image
-  until the head sits upright. The quarter-turn buttons show the picture
-  unstraightened. Stored angles, matching and "Ignore roll" are unaffected.
-  It is exact for front views. A head that is both turned and tilted cannot be
-  levelled by turning the picture alone, so its pitch will look a little
-  different from its listed angle; that is why it is off unless asked for.
-  The tilt used is the eye line's angle on screen, or the head's vertical
-  axis in near side views. Straightened crops are cached next to the plain
-  ones in data/thumbs (name ends in _t<degrees>).
+### Straightened faces (optional, off by default)
 
-  Separately, the pose network re-measures a head that leans 25 degrees or
-  more after turning it upright (twice if it was far over) and adds the turn
-  back. On renders turned 90 degrees its error fell from 50 to about 11
-  degrees. Heads leaning less are measured as before. pose_net.predict's
-  straighten=0 turns this off.
+A display aid, not part of the estimate. Range > "Straighten tilted faces" or the viewer's
+Straighten button turns grid crops and the viewer's image until the head sits upright. The
+quarter-turn buttons show the picture unstraightened. Stored angles, matching and "Ignore roll" are
+unaffected. It is exact for front views; a head that is both turned and tilted cannot be levelled by
+turning the picture alone, so its pitch will look a little different from its listed angle. The tilt
+used is the eye line's angle on screen, or the head's vertical axis in near side views. Straightened
+crops are cached next to the plain ones in `data/thumbs` (name ends in `_t<degrees>`).
 
-V4 local preview
-  The repo includes data/pose_v4/results.csv and predictions.npz. For live
-  inference, download v4_step3000.pt from the pose-net-v4 GitHub release
-  and place it in models/pose_net/. Keep pose_net.pt for the original app.
-  For browsing only, run python app.py --v4 --no-detector --port 8004.
-  Both modes need the separate library images.
-  "7 - preview v4.bat" opens the browser on port 8004 with the live checker
-  enabled. It uses the local GPU environment and images when available and
-  can reuse the portable copy on this PC. MANNEKO_IMAGES can point to an
-  existing folder of 1024 px library images. Reviews share the usual labels.
-  Existing launchers and the public build continue to use pose_v2.
+### Human review
 
-  The preview uses models/pose_net/v4_step3000.pt. The 3,000-step checkpoint
-  had the lowest mean rotation error on both the random drawings and the
-  held-out grid with the new fusion settings. The 1,000-step checkpoint
-  scored slightly better over all human reviews. These small sets informed
-  the choice of parameters. Validate on new labels before promotion.
+- Open the browser and select Start low-confidence review, or open a face and choose Review pose.
+  Adjust the original orientation, even for mirrored search results. Enter saves, S skips in a queue,
+  Edit review revises.
+- Clear, uncertain, hard and direct reviews can update browser matches when the face and image match.
+  Corrections are appended to `labels/labels.jsonl`; the latest matching review wins. The CSV and
+  detector weights are unchanged. Random test labels stay separate.
+- Low-confidence queues omit hidden, skipped and labeled items, interleave up, down, rolled, profile
+  and other poses, exclude poor ratings and favor a mix of artists.
+- Use Reviewed only and turn off Use corrected angles for comparison.
 
-  With the GPU environment and training crops already in place:
-    python pose_v4.py                 build data/pose_v4 separately
-    python pose_v4.py --fusion-only   reuse data/pose_v4/predictions.npz
-    python app.py --v4 --port 8004
-    python test_pose_v4.py
-  To compare on fresh labels, run pose_data.py labels and landmark_cache.py
-  labels, then python eval_fusion.py --v4. Pass --landmarks PATH to use a
-  separate labels.npz. Grid evaluation also needs data/renders landmarks.
+### Quality and aspect ratings
 
-  Difficult crops get three extra quarter-turns. A replacement requires
-  an isolated original prediction and agreement between alternative views.
-  The CSV records the chosen counterclockwise quarter turns and nearest
-  view gap in degrees. A blank view gap means no extra views were needed.
-  Fusion reduces landmark influence on profiles, large tilts, weak fits
-  and disagreements. Confidence is a ranking for filtering and review.
-  Start low-confidence review interleaves up, down, rolled, profile and
-  other poses, excludes poor ratings and favors a mix of artists.
+- In a pose queue, 1 Good, 2 Acceptable and 3 Poor save independently of the pose. Enter saves the
+  pose; S skips the pose and keeps the rating.
+- In the browser, Rate quality only shuffles visible, measured, unrated faces across all angles.
+  Rating advances, S defers, Left goes back, Clear removes the current rating. Poor does not hide a face.
+- Ratings go in `labels/quality.jsonl` (latest timestamp wins). Construction and Perspective scores go
+  in `labels/aspects.jsonl`.
+
+### Quick removal
+
+X removes the current face from the visible library and future review queues. Undo remove restores
+the last removal in this tab. In the browser, Hidden only shows removed faces for later restoration.
+Removal leaves original images, quality ratings and pose labels intact.
+
+### Keyboard shortcuts
+
+| Key | Where | Action |
+|---|---|---|
+| `[` / `]` | Checker | Turn the image a quarter turn and rerun detection (Original restores) |
+| `D` | Checker | Dim the reference to 35% or restore it |
+| `L` | Checker | Switch Sphere / Loomis head |
+| `Shift` + `1`-`9`, `Shift` + `0` | Checker | My angle confidence 1-10 (Clear removes it on the next save) |
+| `1` / `2` / `3` | Queues | Quality: Good / Acceptable / Poor |
+| `Enter` | Queues | Save |
+| `S` | Queues | Skip |
+| `X` | Browser, queues | Remove the face from the library |
+| `B` | Viewer | Save the drawing for practice |
+| `Space`, arrows, `Esc` | Timed practice | Pause, move, end |
+
+Labels use the original image's coordinate system; rotating in the viewer is for inspection only and
+image files are never rotated. My angle confidence is stored as `human_confidence` in
+`labels/labels.jsonl` (unrated counts as 0.5 in weighted evaluation).
+
+## How the angles are estimated
+
+<!-- TODO: diagram of solver + network -> fusion -> confidence -->
+![Pose pipeline](docs/images/pipeline.png)
+
+Two estimators feed the browser:
+
+- **Solver:** anime face landmarks + a 3D head template (`manneko/pose/estimate_pose.py`).
+- **Network:** `manneko/pose/pose_net.py`, a ConvNeXt that looks at the whole head crop. It starts
+  from SmilingWolf/wd-convnext-tagger-v3 (Apache-2.0) and is trained on rendered 3D heads with exact
+  angles, on real drawings where the solver is confident (yaw and roll only), and on Danbooru
+  "profile" tags. Human labels are never trained on.
+
+`manneko/pose/pose_fusion.py` combines them: within 20 degrees of each other they are blended;
+further apart, or when landmarks fail, the network is used. Their agreement drives the 0-100
+confidence. `manneko/pose/fuse_pose.py` writes `data/pose_v2/results.csv`, which keeps every column
+of the solver table and adds conf, source, gap, reasons and both raw estimates. Nothing in
+`data/pose`, `data/pose_fitted` or `data/final.csv` is changed. The browser falls back to
+`data/pose_fitted/results.csv` when the combined table is missing.
+
+### Measured accuracy
+
+Rotation error in degrees (`tools/logs/eval_final.txt`):
+
+| Set | Solver | Combined |
+|---|---|---|
+| 80 human labels | 14.4 mean, 13% over 30, 4 with no pose | 10.4 mean, 2% over 30, none missing |
+| Faces corrected by hand (55) | 20.8 mean | 12.7 mean |
+| Unseen 3D characters (207) | 14.3 mean, 28 with no pose | 6.1 mean |
+| Side views, yaw 70+ (29) | 25.1 mean, 9 with no pose | 7.8 mean |
+
+Labels start from the solver's prediction, so they favour the solver; the real gain on drawings is
+probably larger. On easy front-facing faces the two are about equal. Danbooru "profile" faces read as
+side views (yaw 60+): 23% before, 89% now.
+
+**Known weak spot:** pitch on real drawings. Short, big-eyed faces can still read as looking up when
+both estimators agree, so "from below" results are the least trustworthy. Looking-down and side-view
+results hold up well. More human labels on tilted heads would fix this.
+
+### Live estimates in the checker
+
+The checker uses both estimators too. Predicted is their combination; chips show each estimator's
+own angles, how far apart they are, and the confidence. A face whose landmarks fail opens turned to
+the network's estimate. Saved labels record `"estimator": "solver+network"`. `--no-network` keeps the
+checker on the solver alone; `--solver-only` also switches the browser back to the solver's table.
+The network needs `timm` and `models/pose_net/pose_net.pt`, and the app falls back to the solver when
+either is missing (about 0.2 s extra per face on CPU).
+
+The pose network re-measures a head that leans 25 degrees or more after turning it upright (twice if
+it was far over) and adds the turn back. On renders turned 90 degrees its error fell from 50 to about
+11 degrees. `pose_net.predict(..., straighten=0)` turns this off.
+
+### Experimental variants
+
+- **Templates:** the app uses `data/template_fitted.json` when present; `--original` compares with
+  the stock template. `python -m manneko.eval.eval_labels` compares templates on saved random labels
+  (`--reviews` for development labels).
+- **Confidence weighting** (`--weighted`, launcher 4) weights live refinement and overlay placement.
+- **Robust fitting** (`--robust`, launcher 5, port 8001) downweights landmarks with unusually large
+  projection errors. Both servers share the same labels; save from one queue at a time.
+- **Adaptive height** (`--adaptive`, launcher 6) shows a face height chip when a more compact template
+  reduces tilt and improves landmark alignment. Stored CSV pitches are unchanged.
+- `python -m manneko.eval.eval_renders --compare-weighted --compare-robust --compare-adaptive`
+  evaluates the variants on Blender render sets; for batches use
+  `python -m manneko.pose.estimate_pose --weighted` with a fresh output folder.
+
+### v4 preview
+
+The repo includes `data/pose_v4/results.csv` and `predictions.npz`. For live inference, download
+`v4_step3000.pt` from the `pose-net-v4` GitHub release into `models/pose_net/` (keep `pose_net.pt`
+for the default app). `launchers/7 - preview v4.bat` opens the browser on port 8004 with the live
+checker; `MANNEKO_IMAGES` can point to an existing folder of 1024 px library images. Existing
+launchers and the public build keep using pose_v2.
+
+The 3,000-step checkpoint had the lowest mean rotation error on both the random drawings and the
+held-out grid with the new fusion settings; the 1,000-step one scored slightly better over all human
+reviews. These small sets informed the choice; validate on new labels before promotion. Difficult
+crops get three extra quarter-turns: a replacement requires an isolated original prediction and
+agreement between alternative views. The CSV records the chosen counterclockwise quarter turns and
+nearest view gap (blank when no extra views were needed).
+
+```powershell
+python -m manneko.pose.pose_v4                  # build data/pose_v4 separately
+python -m manneko.pose.pose_v4 --fusion-only    # reuse data/pose_v4/predictions.npz
+python -m manneko.app --v4 --port 8004          # add --no-detector to browse only
+python -m unittest tests.test_pose_v4
+```
+
+To compare on fresh labels, run `python -m manneko.pose.pose_data labels` and
+`python -m manneko.pose.landmark_cache labels`, then `python -m manneko.eval.eval_fusion --v4`
+(`--landmarks PATH` uses a separate labels.npz; grid evaluation also needs data/renders landmarks).
+
+## Repository layout
+
+```
+manneko/              Python package (run modules with python -m manneko.<module>)
+  app.py              local web server: reference browser, pose checker, label queues
+  export_portable.py  portable copies and merge-back
+  pose/               landmark solver, pose network, fusion, crops and landmark caches
+  eval/               accuracy on human labels and on Blender renders
+  pipeline/           Danbooru library build, face detail, quality/aesthetic scoring
+web/                  browser pages (browse.html, index.html, lightweight.html), three.js, head mesh
+blender/              scripts run inside Blender: head renders, synthetic training set, head mesh export
+launchers/            Windows double-click launchers
+scripts/              shell scripts for batch renders; experiments/ holds one-off studies
+tests/                regression tests
+deploy/manneko/       public beta build (Cloudflare Worker + R2)
+data/                 library tables and pose results (images are local only)
+labels/               human labels, ratings and reviews
+tools/                local tool installs (Blender, VRM models; not in git) and evaluation logs
+docs/images/          screenshots for this README
+DESIGN.md, PRODUCT.md design system and product notes
+```
+
+Paths moved on 2026-12-13; [MIGRATION.md](MIGRATION.md) maps old paths and commands to new ones.
+
+## Data and model weights
+
+In git: the code, launchers, `web/`, `labels/` (the .jsonl files plus `labels/images`, which the pose
+labels point at), the small data tables (`final.csv`, `selection.csv`, `candidates.parquet`,
+`pose_v2/` results, `aesthetic.csv` ...) and `tools/logs`.
+
+Not in git (see `.gitignore`): images, thumbnails, crops, synthetic renders, both virtual
+environments, Blender, the VRM samples and `models/`.
+
+### Model weights
+
+- `models/pose_net/pose_net.pt`: download it from the repo's `pose-net-v2` release.
+- `models/pose_net/v4_step3000.pt`: from the `pose-net-v4` release (v4 preview only).
+- `models/wd-convnext-tagger-v3`, `models/anime_aesthetic`, `models/waifu_scorer_v3`: download from
+  Hugging Face (SmilingWolf/wd-convnext-tagger-v3, deepghs/anime_aesthetic
+  swinv2pv3_v0_448_ls0.2_x, Eugeoter/waifu-scorer-v3).
+- The anime face detector weights are read from `hf_cache/hub` with `HF_HUB_OFFLINE=1`.
+
+### Building the library
+
+The library comes from the Danbooru2024 SFW dataset (`deepghs/danbooru2024-sfw`):
+
+```powershell
+python -m manneko.pipeline.danbooru_pipeline filter --row-groups 1
+python -m manneko.pipeline.danbooru_pipeline sample -n 500
+python -m manneko.pipeline.danbooru_pipeline download
+python -m manneko.pose.estimate_pose data/images -o data/pose --no-overlays
+python -m manneko.pipeline.danbooru_pipeline select
+```
+
+`python -m manneko.pose.fit_template` refits the 3D template (`data/template_fitted.json`).
+
+## Development
+
+Run every command from the repo root.
+
+| Environment | Used for |
+|---|---|
+| `.venv` (`requirements.txt`) | the app, launchers, tests, fusion (CPU) |
+| `.venv-gpu` (`requirements-gpu.txt`) | crops, training, prediction, scoring, the public build |
+| `tools/blender-5.2.5-windows-x64/` | Blender renders (portable install, not in git) |
+
+### Tests
+
+```powershell
+.venv\Scripts\python.exe -m tests.test_synthetic    # solver sanity check, no detector
+.venv\Scripts\python.exe -m unittest tests.test_pose_v4
+.venv\Scripts\python.exe -m tests.test_portable     # needs the face detector; never writes real labels
+```
+
+### Retraining the pose network
+
+Do not render and train at the same time: both need the 8 GB of GPU memory.
+
+```bash
+bash scripts/render_synth_all.sh ; bash scripts/render_synth2_all.sh
+.venv-gpu/Scripts/python.exe -m manneko.pose.pose_data real    # also: labels, synth, synth --set synth2
+.venv-gpu/Scripts/python.exe -m manneko.pose.pose_net train --name v3 --pseudo-axes yr
+.venv-gpu/Scripts/python.exe -m manneko.eval.eval_fusion --name v3
+# copy models/pose_net/v3.pt to models/pose_net/pose_net.pt, then
+.venv-gpu/Scripts/python.exe -m manneko.pose.pose_net predict
+.venv/Scripts/python.exe -m manneko.pose.fuse_pose
+```
+
+### Blender renders
+
+```bash
+python blender/render_all.py          # renders every model in models/, then runs eval_renders
+tools/blender-5.2.5-windows-x64/blender.exe -b --python blender/render_heads.py -- --model character.vrm
+tools/blender-5.2.5-windows-x64/blender.exe -b --factory-startup -P blender/export_head_mesh.py -- <headMesh.obj> web/models/anime_head.bin
+```
+
+### Quality scoring
+
+`manneko/pipeline/quality_model.py` (style-aware quality from ratings) and
+`manneko/pipeline/aesthetic_score.py` (off-the-shelf scorers) run in `.venv-gpu`; see their docstrings.
+
+### Public beta
+
+See [deploy/manneko/README.md](deploy/manneko/README.md).
+
+## Portable copies
+
+`python -m manneko.export_portable export <folder> [--zip]` makes a smaller, self-contained copy
+(images shrunk to 1024 px, detector weights bundled, launchers written). To bring labels made in a
+copy home, copy its `labels` folder plus `data/export_info.json` back and run, from the home project:
+
+```powershell
+python -m manneko.export_portable merge-back "<path to the copy>"
+```
+
+Quality and aspect ratings made in a copy store face boxes in the smaller images' pixels; merge-back
+scales them back to the full-size images and keeps a `labels/*.before-merge-*` backup. Angles are
+unaffected. A git clone of a copy works too (merge-back doesn't need its images); don't copy the
+clone's data tables over the home folder's own.
+
+## License and credits
+
+<!-- TODO: license for the code; image licensing and attribution are still open (see PRODUCT.md) -->
+
+- Library images: Danbooru (via `deepghs/danbooru2024-sfw`); each reference links to its post and artist.
+- Pose network backbone: SmilingWolf/wd-convnext-tagger-v3 (Apache-2.0).
+- Anime face detector: hysts/anime-face-detector.
+- 3D rendering: three.js (MIT, `web/vendor/three/LICENSE`).

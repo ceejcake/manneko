@@ -4,7 +4,7 @@
   * grid renders of held-out 3D models        exact angles, characters the network never saw
   * grid renders of the training 3D models    exact angles, seen characters (reported apart)
 
-    python eval_fusion.py [--name v1]          # run with .venv-gpu
+    python -m manneko.eval.eval_fusion [--name v1]          # run with .venv-gpu
 """
 
 from __future__ import annotations
@@ -16,18 +16,17 @@ from pathlib import Path
 import numpy as np
 import torch
 
-import pose_fusion as pf
-import pose_lab as pl
-import pose_net as pn
-
-ROOT = Path(__file__).resolve().parent
+from manneko.pose import pose_fusion as pf
+from manneko.pose import pose_lab as pl
+from manneko.pose import pose_net as pn
+from manneko import ROOT
 
 
 def solver_row(kp, shape):
     p = pl.solve(kp, shape)
     if p is None:
         return None
-    import estimate_pose as ep
+    from manneko.pose import estimate_pose as ep
     pts = ep.semantic_points(kp, 0.3)
     hy, _ = ep.heuristic_angles(pts, pl.FITTED)
     return dict(yaw=p["yaw"], pitch=p["pitch"], roll=p["roll"], n_points=p["n_points"], rel_error=p["rel_error"],
@@ -36,7 +35,7 @@ def solver_row(kp, shape):
 
 def predictions(model, device, crops, solvers, v4):
     if v4:
-        import pose_v4
+        from manneko.pose import pose_v4
         net, gaps, turns, support = pose_v4.predict(model, crops, device, solvers)
         return [(n, float(g), dict(turns=int(t), view_gap=float(d)))
                 for n, g, t, d in zip(net, gaps, turns, support)]
@@ -51,7 +50,7 @@ def collect(model, device, v4=False, landmarks=None):
     crops, items = pn.load_human()
     by_key = {it["key"]: it for it in labels}
     if len(items) != len(labels) or any(it["truth"] != by_key.get(it["key"], {}).get("truth") for it in items):
-        raise ValueError("Refresh both caches with pose_data.py labels and landmark_cache.py labels")
+        raise ValueError("Refresh both caches with python -m manneko.pose.pose_data labels and python -m manneko.pose.landmark_cache labels")
     solvers = [solver_row(by_key[it["key"]]["kps"][0], by_key[it["key"]]["shape"]) for it in items]
     results = predictions(model, device, crops, solvers, v4)
     for it, s, (n, g, meta) in zip(items, solvers, results, strict=True):
@@ -89,7 +88,7 @@ def main() -> None:
     ap.add_argument("--v4", action="store_true", help="use adaptive fusion and rotated views")
     args = ap.parse_args()
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
-    import pose_v4
+    from manneko.pose import pose_v4
     model = pn.load_model(args.name or (pose_v4.CHECKPOINT if args.v4 else "v1"), device)
     data = collect(model, device, args.v4, args.landmarks)
     scratch = ROOT / "tools/scratch"

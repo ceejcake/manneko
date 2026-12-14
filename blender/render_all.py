@@ -1,8 +1,8 @@
 """Render every head model in a folder with Blender, then evaluate all render sets.
 
-    python render_all.py                       # every .vrm/.fbx/.glb in models/
-    python render_all.py C:\\Users\\me\\Downloads   # or any folders / files
-    python render_all.py --rerender            # render models again even if already done
+    python blender/render_all.py                       # every .vrm/.fbx/.glb in models/
+    python blender/render_all.py C:\\Users\\me\\Downloads   # or any folders / files
+    python blender/render_all.py --rerender            # render models again even if already done
 
 Each model goes to data/renders/<file name>/; models that already have a labels.csv are
 skipped. Extra options after "--" are passed to render_heads.py, e.g. -- --hide "".
@@ -19,7 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROJECT = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent   # repo root
 MODEL_EXTS = {".vrm", ".fbx", ".glb", ".gltf"}
 BLENDER_GUESSES = [
     r"C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe",
@@ -81,7 +82,7 @@ def main() -> None:
             print(f"[{i}/{len(models)}] {model.name}: already rendered, skipping")
             continue
         print(f"[{i}/{len(models)}] {model.name}: rendering ...", flush=True)
-        cmd = [blender, "-b", "--python", str(PROJECT / "render_heads.py"), "--",
+        cmd = [blender, "-b", "--python", str(HERE / "render_heads.py"), "--",
                "--model", str(model), *extra]
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         log = proc.stdout + proc.stderr
@@ -102,7 +103,7 @@ def main() -> None:
         print(f"\nFailed: {', '.join(failed)}")
     if not args.no_eval:
         print("\nEvaluating every render set ...", flush=True)
-        subprocess.run([sys.executable, str(PROJECT / "eval_renders.py")], cwd=PROJECT)
+        subprocess.run([sys.executable, "-m", "manneko.eval.eval_renders"], cwd=PROJECT)
 
 
 if __name__ == "__main__":

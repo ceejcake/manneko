@@ -9,7 +9,7 @@ Angle convention (degrees, relative to the camera):
     roll  > 0 : head tilted clockwise on screen
 
 Usage:
-    python estimate_pose.py path/to/image_or_folder [-o results] [--show-indices]
+    python -m manneko.pose.estimate_pose path/to/image_or_folder [-o results] [--show-indices]
 """
 
 from __future__ import annotations

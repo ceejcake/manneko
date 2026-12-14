@@ -218,7 +218,7 @@ export function buildLoomis(size = 1, offset = 0, jaw = null) {
 // Our head frame (x right, y down, z away) -> three.js (x right, y up, z toward viewer).
 export const FLIP = new THREE.Matrix4().makeScale(1, -1, -1);
 
-// Sculpted anime head (web/models/anime_head.bin, made by tools/export_head_mesh.py), already
+// Sculpted anime head (web/models/anime_head.bin, made by blender/export_head_mesh.py), already
 // in head coordinates with its eyes on the template's eyes. It replaces the plain shell in
 // every 3D view; until it has loaded (or if it fails) the shell is shown instead.
 let headMesh = null;

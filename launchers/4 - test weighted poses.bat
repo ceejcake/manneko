@@ -1,7 +1,7 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0.."
 rem Use the bundled face detector weights; never try to download them.
-set "HF_HUB_CACHE=%~dp0hf_cache\hub"
+set "HF_HUB_CACHE=%CD%\hf_cache\hub"
 set "HF_HUB_OFFLINE=1"
 setlocal
 set "PY=.venv\Scripts\python.exe"
@@ -11,5 +11,5 @@ if not exist "%PY%" (
     exit /b 1
 )
 echo Testing landmark confidence weighting ...
-"%PY%" app.py --weighted
+"%PY%" -m manneko.app --weighted
 pause

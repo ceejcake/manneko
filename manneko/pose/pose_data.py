@@ -3,9 +3,9 @@
 Every crop is a 256 px square centred on the face box, 2.3x the box's longer side, so the
 whole head and some shoulders are visible and there is room for augmentation.
 
-    python pose_data.py real      # every stored library face -> data/crops/real.npy  (N,256,256,3 BGR)
-    python pose_data.py labels    # faces in labels/labels.jsonl -> data/crops/labels.npy
-    python pose_data.py synth     # data/synth/<model>/ -> data/crops/synth_<model>.npz (BGRA + angles)
+    python -m manneko.pose.pose_data real      # every stored library face -> data/crops/real.npy  (N,256,256,3 BGR)
+    python -m manneko.pose.pose_data labels    # faces in labels/labels.jsonl -> data/crops/labels.npy
+    python -m manneko.pose.pose_data synth     # data/synth/<model>/ -> data/crops/synth_<model>.npz (BGRA + angles)
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-import landmark_cache as lc
+from manneko.pose import landmark_cache as lc
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 SIZE = 256
 SPAN = 2.3   # crop side / longer box side
 
@@ -130,7 +130,7 @@ def do_synth(args) -> None:
         px = float(rows[0]["eye_px"])
         # Frames without a detection (mostly far side views) get a box predicted from the
         # eye position: fit where the detector puts its box relative to the eyes, in head axes.
-        import estimate_pose as ep
+        from manneko.pose import estimate_pose as ep
         rots = np.array([ep.angles_to_rotation(*a) for a in ang])
         if found.sum() >= 20:
             centre = (boxes[found, :2] + boxes[found, 2:]) / 2

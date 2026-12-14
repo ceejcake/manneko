@@ -1,4 +1,4 @@
-# Environments and caches (rebuilt by "1 - setup (run once).bat" / pip)
+# Environments and caches (rebuilt by launchers/"1 - setup (run once).bat" / pip)
 .venv/
 .venv-gpu/
 __pycache__/
@@ -9,7 +9,7 @@ hf_cache/
 backups/
 
 # Model weights: too big for git. The trained pose network is attached to a GitHub
-# release; the others download from Hugging Face (see README.txt, "GitHub copy").
+# release; the others download from Hugging Face (see README.md, "Model weights").
 /models/
 
 # Tools downloaded rather than written here

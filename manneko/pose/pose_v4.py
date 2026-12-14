@@ -1,4 +1,4 @@
-"""Optional v4 inference. Run python pose_v4.py to build a separate browser table."""
+"""Optional v4 inference. Run python -m manneko.pose.pose_v4 to build a separate browser table."""
 from __future__ import annotations
 
 import argparse
@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-import pose_fusion as pf
+from manneko.pose import pose_fusion as pf
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 CHECKPOINT = "v4_step3000"
 
 
@@ -34,7 +34,7 @@ def select_views(rotations, gaps):
 
 def predict(model, crops, device, solvers):
     """Return angles, mirror gap, chosen CCW quarter turns, nearest view gap."""
-    import pose_net as pn
+    from manneko.pose import pose_net as pn
 
     r, w = pn.predict(model, crops, device)
     angles = pn.matrix_to_angles_np(r)
@@ -81,14 +81,14 @@ def main():
             write_table(out, rows, cache["predictions"])
         return
     import torch
-    import pose_net as pn
+    from manneko.pose import pose_net as pn
 
     index = np.load(data / "crops/real_index.npz")
     crops = np.load(data / "crops/real.npy", mmap_mode="r")
     ids = {key: i for i, key in enumerate(zip(index["image"], index["face"], index["bbox"]))}
     order = np.array([ids[(r["image"].replace("\\", "/"), r["face"], r["bbox"])] for r in rows])
     if not index["ok"][order].all():
-        raise ValueError("Missing real crops. Rebuild with pose_data.py real.")
+        raise ValueError("Missing real crops. Rebuild with python -m manneko.pose.pose_data real.")
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
     model = pn.load_model(CHECKPOINT, device)
     results = []
@@ -104,7 +104,7 @@ def main():
 
 
 def write_table(out, rows, predictions):
-    from fuse_pose import EXTRA
+    from manneko.pose.fuse_pose import EXTRA
 
     axes = ("yaw", "pitch", "roll")
     fields = list(rows[0]) + EXTRA + ["quarter_turns", "view_gap"]

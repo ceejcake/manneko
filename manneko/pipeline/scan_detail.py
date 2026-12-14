@@ -6,7 +6,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-DATA = Path(__file__).resolve().parent / "data"
+from manneko import ROOT
+
+DATA = ROOT / "data"
 
 
 def measure(job):

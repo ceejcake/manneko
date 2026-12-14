@@ -12,9 +12,9 @@ trained on three kinds of supervision:
 The human labels in labels/labels.jsonl are never trained on; their images are removed
 from the real set. They are the test.
 
-    python pose_net.py train --steps 6000
-    python pose_net.py eval
-    python pose_net.py predict        # every library crop -> data/pose_net/library.npz
+    python -m manneko.pose.pose_net train --steps 6000
+    python -m manneko.pose.pose_net eval
+    python -m manneko.pose.pose_net predict        # every library crop -> data/pose_net/library.npz
 
 Needs the crops from pose_data.py and the GPU environment (.venv-gpu).
 """
@@ -36,9 +36,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-import estimate_pose as ep
+from manneko.pose import estimate_pose as ep
+from manneko import ROOT
 
-ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 BACKBONE = ROOT / "models/wd-convnext-tagger-v3/model.safetensors"
 OUT = ROOT / "models/pose_net"

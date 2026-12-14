@@ -12,10 +12,10 @@ tries ready-made models that judge the drawing itself. Both run offline from mod
 Each face gets both scores twice: on the whole image (what the models were trained on) and
 on a head crop framed like the pose crops (pose_data.py: square, 2.3x the face box).
 
-    .venv-gpu/Scripts/python.exe aesthetic_score.py score            # ~33k faces / ~28k images
-    .venv-gpu/Scripts/python.exe aesthetic_score.py score --limit 200
-    .venv-gpu/Scripts/python.exe aesthetic_score.py compare          # vs labels/quality.jsonl
-    .venv-gpu/Scripts/python.exe aesthetic_score.py compare --sheet  # + best/worst contact sheets
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.aesthetic_score score            # ~33k faces / ~28k images
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.aesthetic_score score --limit 200
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.aesthetic_score compare          # vs labels/quality.jsonl
+    .venv-gpu/Scripts/python.exe -m manneko.pipeline.aesthetic_score compare --sheet  # + best/worst contact sheets
 
 `score` appends to data/aesthetic.csv and skips images already in it, so it can be stopped
 and resumed. Nothing in the site or the download pipeline reads these scores yet.
@@ -39,7 +39,8 @@ from PIL import Image
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-ROOT = Path(__file__).resolve().parent
+from manneko import ROOT
+
 IMAGES = ROOT / "data/images"
 INDEX = ROOT / "data/crops/real_index.npz"
 OUT = ROOT / "data/aesthetic.csv"
@@ -242,7 +243,7 @@ def do_score(args) -> None:
 
 def do_compare(args) -> None:
     import pyarrow.parquet as pq
-    from quality_model import box_key, detail_metrics, load_ratings, pair_accuracy, spearman
+    from manneko.pipeline.quality_model import box_key, detail_metrics, load_ratings, pair_accuracy, spearman
 
     with OUT.open(encoding="utf8") as fh:
         rows = {box_key(r["file"], r["bbox"]): r for r in csv.DictReader(fh)}

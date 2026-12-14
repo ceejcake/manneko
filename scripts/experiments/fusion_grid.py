@@ -1,7 +1,7 @@
 """Try fusion constants on the saved eval set (tools/scratch/fusion_eval.npy from eval_fusion.py)."""
 import sys, itertools, numpy as np
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
-import pose_fusion as pf
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+from manneko.pose import pose_fusion as pf
 data = np.load("tools/scratch/fusion_eval.npy", allow_pickle=True)
 def run(group, sub=None, **kw):
     e = []

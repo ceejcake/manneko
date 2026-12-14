@@ -89,7 +89,7 @@ def build_site(refs: list[dict], feedback: dict) -> None:
 
 
 def main() -> None:
-    import app
+    from manneko import app
     library = app.RefLibrary((ROOT / "data").resolve(), True)
     queue = app.LabelQueue((ROOT / "data").resolve(), app.LABEL_DIR, True)
     queue.library = library

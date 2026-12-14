@@ -5,9 +5,9 @@ from unittest.mock import patch
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-import app
-import pose_fusion as pf
-import pose_v4 as v4
+from manneko import app
+from manneko.pose import pose_fusion as pf
+from manneko.pose import pose_v4 as v4
 
 
 def solver(yaw=0., pitch=3., roll=0.):
@@ -63,7 +63,7 @@ class V4Tests(unittest.TestCase):
             k = {(7, 0): 1, (7, 7): 2, (0, 7): 3}[corner]
             r = Rotation.from_euler("z", -90*k, degrees=True).as_matrix() @ truth
             return r[None], np.array([float(k)])
-        with patch("pose_net.predict", side_effect=fake) as predict:
+        with patch("manneko.pose.pose_net.predict", side_effect=fake) as predict:
             a, w, turns, support = v4.predict(None, images, "cpu", [solver(), None])
         self.assertEqual(predict.call_count, 4)
         np.testing.assert_allclose(a, [[0, 0, 0], [20, -10, 15]], atol=1e-4)

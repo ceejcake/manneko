@@ -1,7 +1,7 @@
 """Convert the sculpted anime head (ZBrush OBJ) into web/models/anime_head.bin for the 3D views.
 
 Run inside Blender:
-  tools/blender-5.2.5-windows-x64/blender.exe -b --factory-startup -P tools/export_head_mesh.py -- <headMesh.obj> web/models/anime_head.bin
+  tools/blender-5.2.5-windows-x64/blender.exe -b --factory-startup -P blender/export_head_mesh.py -- <headMesh.obj> web/models/anime_head.bin
 
 Steps: decimate (~630k -> ~50k triangles), cut off the shoulders below the neck, then move the
 mesh into head coordinates (head.js / estimate_pose.py: x = image right, y = down, z = away,
