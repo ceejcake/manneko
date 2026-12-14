@@ -3,6 +3,7 @@ import { turnBox } from "./orientation.js";
 import { qualityControls } from "./quality.js";
 import { setupPractice } from "./practice.js";
 import { setupTagFilters } from "./tag-filters.js";
+import { setupFilterLabels } from "./filter-labels.js";
 import * as THREE from "three";
 import { anglesToR, buildLoomis, buildSphere, disposeGroup, makeHead3D, setHeadPose } from "./head.js";
 
@@ -166,6 +167,11 @@ const tagFilters = setupTagFilters({ mount: $("tag-filters"), onChange: () => ap
 const practice = setupPractice({
   $, getMatches: () => matches, openViewer: (i) => openViewer(i),
   rebuild: () => { shown = PAGE_SIZE; buildPool(); update(true); }, bandOf: (r) => confidenceBand(r),
+});
+// Dev: hover + S/K labels a reference for the twitter-likes-sorter quality filter (filter-labels.js).
+const filterLabels = setupFilterLabels({
+  $, refAt: (i) => matches[i]?.r,
+  viewerRef: () => (!$("viewer").open ? null : (run ? undefined : (matches[viewerIndex]?.r ?? undefined))),
 });
 let refs = [];     // from the server
 let pool = [];     // refs plus mirrored copies
@@ -408,12 +414,13 @@ function cardHtml({ r, dist }, i) {
   const artist = r.artist || "unknown artist";
   const label = `Figure ${i + 1}: yaw ${signed(r.yaw)}, pitch ${signed(r.pitch)}, roll ${signed(r.roll)}, ` +
     `${Math.round(dist)}° from your angle, ${band} confidence, by ${artist}${r.mirrored ? ", mirrored" : ""}`;
-  return `<button class="card${practice.cardClass(r)}" data-index="${i}" aria-label="${escapeHtml(label)}">
+  return `<button class="card${practice.cardClass(r)}${filterLabels.cardClass(r)}" data-index="${i}" aria-label="${escapeHtml(label)}">
     <div class="thumb">
       <img loading="lazy" src="${thumbUrl(r)}" class="${r.mirrored ? "mirrored" : ""}" alt="">
       ${r.mirrored ? '<span class="mark mirror">Mirrored</span>' : ""}
       ${r.profile_points ? `<span class="mark profile">${r.profile_points} landmarks</span>` : ""}
       ${practice.cardMarks(r)}
+      ${filterLabels.cardMark(r)}
     </div>
     <div class="cap">
       <span class="fig">Fig. ${i + 1}</span>

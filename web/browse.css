@@ -99,6 +99,8 @@ a { color: inherit; text-underline-offset: .2em; }
   border: var(--rule) dashed var(--ink-3);
   font: 700 30px/1 var(--face-label); letter-spacing: -.005em;
 }
+.build-info { margin-top: 6px; font: 500 11.5px/1.35 var(--face-ui); color: var(--ink-2); }
+.build-info span { display: block; white-space: nowrap; }
 .theme-toggle {
   flex: none;
   display: inline-flex; align-items: center; gap: 8px;
@@ -364,6 +366,10 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 }
 .mark.mirror { bottom: 6px; left: 6px; }
 .mark.profile { bottom: 6px; right: 6px; }
+/* Dev: quality-filter label (filter-labels.js). Skipped cards fade so you can see what's done. */
+.mark.filter-mark { top: 6px; left: 50%; transform: translateX(-50%); }
+.mark.filter-mark.skip { background: #b3261e; color: #fff; }
+.card.filter-skipped .thumb img { opacity: .35; }
 
 .cap { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
 .fig { font: 700 14px/1 var(--face-label); white-space: nowrap; }
@@ -466,6 +472,8 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   /* The brand row scrolls away; the angle strip under it stays (sticky top = -brand height). */
   .brand { height: 56px; padding: 10px 14px 0; }
   .logo-slot { width: max-content; height: 46px; padding: 0 14px; font-size: 21px; }
+  .brand:has(.build-info:not([hidden])) { display: flex; align-items: center; gap: 12px; }
+  .build-info { margin-top: 0; font-size: 10.5px; }
   .rail {
     position: sticky; top: -56px; z-index: 5;
     border-right: 0; border-bottom: var(--rule) solid var(--ink);

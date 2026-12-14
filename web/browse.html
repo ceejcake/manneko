@@ -32,7 +32,9 @@
   <main class="browse-main">
     <aside class="rail" id="rail" aria-label="Angle and settings">
       <!-- Logo slot: replace the h1's text with the logo image (alt="Manneko") when it exists. -->
-      <div class="brand"><h1 class="logo-slot">Manneko</h1></div>
+      <div class="brand"><h1 class="logo-slot">Manneko</h1>
+        <!-- Filled in by deploy/manneko/build.py: which pose model and quality filter the public data came from. -->
+        <p class="build-info" id="build-info" hidden></p></div>
 
       <section class="query" aria-label="Head angle">
         <div class="head-box">
@@ -133,6 +135,8 @@
           </label>
           <label class="check"><input type="checkbox" id="use-edits" checked> Use corrected angles</label>
           <label class="check"><input type="checkbox" id="hiddenOnly"> Hidden only</label>
+          <label class="check" title="Hover a reference and press S (skip) or K (keep) to label it for the quality filter; again to clear. Needs the twitter-likes-sorter label app running."><input type="checkbox" id="filter-keys"> Quality filter keys (hover + S skip / K keep)</label>
+          <p id="filter-status" class="note" role="status"></p>
           <div class="dev-actions">
             <a class="btn quiet" href="index.html?queue=clear" target="_blank" rel="noopener">Start low-confidence review</a>
             <button class="btn quiet" id="quality-run" type="button" disabled>Rate quality only</button>
