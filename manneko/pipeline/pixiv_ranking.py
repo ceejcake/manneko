@@ -11,7 +11,8 @@ so nothing from here goes into the public build.
   python -m manneko.pipeline.pixiv_ranking download    # into data_hq/incoming
   python -m manneko.pipeline.hq import-pixiv           # filter, dedupe, move to data_hq/images
   python -m manneko.pose.estimate_pose data_hq/images -o data_hq/pose --no-overlays
-  python -m manneko.pipeline.pixiv_ranking report      # yield + data/pixiv/gallery.html
+  python -m manneko.pipeline.pixiv_ranking report      # yield + data/pixiv/gallery.html (pixiv works only;
+                                                       # view at http://127.0.0.1:8020/data/pixiv/gallery.html)
 
 Files (under --data, default data/):
   pixiv/rankings.jsonl   one line per ranking entry (a work appears once per day it ranked)
@@ -177,6 +178,20 @@ def master_url(thumb: str) -> str:
     return "https://i.pximg.net/img-master/" + tail if sep else thumb
 
 
+def todo_works(keep: list[dict], img_dir: Path, hq: Path = ROOT / "data_hq") -> list[dict]:
+    """The works still to fetch: not staged in img_dir, and not already handled by
+    `hq import-pixiv` (moved to hq/images, listed in hq/sources.csv, or set aside in hq/duplicates)."""
+    have = {p.stem for p in img_dir.glob("*.jpg")} if img_dir.is_dir() else set()
+    if (hq / "images").is_dir():
+        have |= {p.stem for p in (hq / "images").iterdir()}
+    if (hq / "duplicates").is_dir():
+        have |= {p.stem.split("_")[0] for p in (hq / "duplicates").iterdir()}
+    if (hq / "sources.csv").exists():
+        with open(hq / "sources.csv", newline="", encoding="utf-8") as fh:
+            have |= {r["id"] for r in csv.DictReader(fh)}
+    return [w for w in keep if str(w["illust_id"]) not in have]
+
+
 def cmd_download(args):
     works = load_works(args.data)
     keep, reasons = [], {}
@@ -210,7 +225,7 @@ def cmd_download(args):
     img_dir = args.images
     img_dir.mkdir(parents=True, exist_ok=True)
     throttle = Throttle(args.delay)
-    todo = [w for w in keep if not (img_dir / f"{w['illust_id']}.jpg").exists()]
+    todo = todo_works(keep, img_dir, args.hq)
     print(f"{len(keep) - len(todo):,} already here, {len(todo):,} to fetch", flush=True)
     for i, w in enumerate(todo, 1):
         body = fetch(master_url(w["url"]), "https://www.pixiv.net/", throttle)
@@ -253,11 +268,20 @@ def cmd_report(args):
     meta = {str(i): {**w, "url": f"https://www.pixiv.net/artworks/{i}",
                      "year": w["first_date"][:4]}  # upload timestamps change when a work is edited
             for i, w in load_works(args.data).items()}
+    # The HQ library also holds osu! backgrounds: count and show pixiv works only
+    pixiv = set(meta)
+    sources_csv = args.images.parent / "sources.csv"
+    if sources_csv.exists():
+        with open(sources_csv, newline="", encoding="utf-8") as fh:
+            src = {r["id"]: r.get("source") for r in csv.DictReader(fh)}
+        pixiv = (pixiv | {i for i, s in src.items() if s == "pixiv"}) - {i for i, s in src.items()
+                                                                          if s != "pixiv"}
     processed_path = args.pose / "processed.txt"
     processed = {Path(p).stem for p in processed_path.read_text(encoding="utf-8").split()} \
         if processed_path.exists() else set()
+    processed &= pixiv
     with open(pose_csv, encoding="utf-8") as fh:
-        rows = {(r["image"], r["face"]): r for r in csv.DictReader(fh)}
+        rows = {(r["image"], r["face"]): r for r in csv.DictReader(fh) if Path(r["image"]).stem in pixiv}
 
     faces_by_image: dict[str, list[dict]] = {}
     reasons: dict[str, int] = {}
@@ -326,6 +350,10 @@ Year posted: <select onchange="for(const f of document.querySelectorAll('figure'
 </select></p><main>{"".join(cards)}</main>"""
     out.write_text(page, encoding="utf-8")
     print(f"\nGallery: {out.resolve()}")
+    try:   # .claude/launch.json "pixiv-gallery" serves the repo root on port 8020
+        print(f"  served at http://127.0.0.1:8020/{out.resolve().relative_to(ROOT).as_posix()}")
+    except ValueError:
+        pass
 
 
 def main():
@@ -352,6 +380,8 @@ def main():
     p.add_argument("--images", type=Path, default=ROOT / "data_hq" / "incoming",
                    help="staging folder for downloads (default data_hq/incoming); "
                         "`hq import-pixiv` filters and moves them into data_hq/images")
+    p.add_argument("--hq", type=Path, default=ROOT / "data_hq",
+                   help="HQ library: works already in its images/, sources.csv or duplicates/ are skipped")
     p.set_defaults(fn=cmd_download)
 
     p = sub.add_parser("report", help="usable-face yield and a gallery, after estimate_pose")

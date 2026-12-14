@@ -242,13 +242,22 @@ def image_directory(data_dir):
     return Path(os.environ.get("MANNEKO_IMAGES") or data_dir / "images")
 
 
+def template_file(data_dir):
+    """The fitted template for a library: its own template_fitted.json, else the Danbooru
+    library's (the HQ library is measured with data/template_fitted.json), else None."""
+    for path in (Path(data_dir) / "template_fitted.json", ROOT / "data" / "template_fitted.json"):
+        if path.exists():
+            return path
+    return None
+
+
 def fitted_path(data_dir, enabled):
     """The pose table to read: the combined solver + network table when it exists (fuse_pose.py),
     otherwise the fitted-template solver table."""
     combined = data_dir / ("pose_v4" if USE_V4 else "pose_v2") / "results.csv"
     if enabled and not SOLVER_ONLY and combined.exists():
         return combined
-    if enabled and (data_dir / "template_fitted.json").exists():
+    if enabled and template_file(data_dir) is not None:
         return data_dir / "pose_fitted" / "results.csv"
 
 
@@ -1095,7 +1104,7 @@ def main() -> None:
 
     template = dict(ep.DEFAULT_TEMPLATE)
     fitted = not args.original and args.template is None
-    path = args.data / "template_fitted.json" if fitted else args.template
+    path = template_file(args.data) if fitted else args.template
     if path and (args.template or path.exists()):
         template.update({k: tuple(v) for k, v in json.loads(path.read_text()).items()})
         print(f"Pose template: {path}", flush=True)

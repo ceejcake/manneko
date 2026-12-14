@@ -299,11 +299,16 @@ own labels and its own fine-tuned network. `data_hq/` and `labels_hq/images/` ar
 committed, and nothing from them reaches `labels/`, Danbooru training or the public build.
 
 ```powershell
-python -m manneko.pipeline.pixiv_ranking download    # after a crawl; stages in data_hq/incoming
+python -m manneko.pipeline.pixiv_ranking crawl --start 2025-11-01 --end 2025-11-30   # ranking pages
+python -m manneko.pipeline.pixiv_ranking download    # stages in data_hq/incoming; skips works already imported
 python -m manneko.pipeline.hq import-pixiv           # --src to read another folder
-python -m manneko.pipeline.hq import-osu             # --songs to name the osu! Songs folder
+python -m manneko.pipeline.hq import-osu --songs "<path to osu!\Songs>"
 python -m manneko.pipeline.hq measure                # poses, crops, network, fusion
 ```
+
+`python -m manneko.pipeline.pixiv_ranking report` prints the pixiv yield (osu! backgrounds left out)
+and writes `data/pixiv/gallery.html`; start the `pixiv-gallery` server in `.claude/launch.json` and
+open http://127.0.0.1:8020/data/pixiv/gallery.html.
 
 Double-click `launchers/8 - review hq faces.bat` (port 8008, so it can run next to the regular
 labeller). Label in this order: the random queue first, about 50 faces, which become the neutral

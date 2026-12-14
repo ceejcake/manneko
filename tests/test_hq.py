@@ -584,9 +584,16 @@ class RoundTest(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def _round(self, **kw):
+    def _round(self, candidate=None, **kw):
+        """candidate: what the mocked train step saves as the candidate (None saves nothing)."""
+        import torch
         out = io.StringIO()
-        with mock.patch.object(self.hq, "_run_step") as step, \
+
+        def fake_step(name, cmd, tag=None):
+            if candidate is not None and "train" in [str(c) for c in cmd]:
+                torch.save(candidate, self.models / "pose_net_hq_candidate.pt")
+
+        with mock.patch.object(self.hq, "_run_step", side_effect=fake_step) as step, \
                 mock.patch("subprocess.run") as run, contextlib.redirect_stdout(out):
             entry = self.hq.run_round(self.data, self.labels, steps=5, **kw)
         return entry, step, run, out.getvalue()
@@ -644,12 +651,12 @@ class RoundTest(unittest.TestCase):
         self._enough_labels()
         torch.save({"model": {}, "args": {"pseudo_axes": "all"}}, self.models / "pose_net.pt")
         cand = self.models / "pose_net_hq_candidate.pt"
-        torch.save({"model": {"w": 1}, "args": {"pseudo_axes": "all"}}, cand)
         scored = {"heldout": 25, "random": 40}
         better = ({"pose_net": {"unsure": 20.0, "random": 10.0},
                    "pose_net_hq_candidate": {"unsure": 15.0, "random": 10.5}}, scored, None)
         with mock.patch.object(self.hq, "score_models", return_value=better) as sm:
-            entry, step, run, _ = self._round()
+            entry, step, run, _ = self._round(
+                candidate={"model": {"w": 1}, "args": {"pseudo_axes": "all"}})
         self.assertEqual(sm.call_args.args[0], ["pose_net", "pose_net_hq_candidate"])
         self.assertTrue(entry["promoted"])
         promoted = self.models / "pose_net_hq.pt"
@@ -677,12 +684,12 @@ class RoundTest(unittest.TestCase):
         self.assertIsNone(r["scores"]["danbooru_random"])
 
         # second round: the promoted branch is now the base; a worse candidate is kept out
-        torch.save({"model": {"w": 2}, "args": {"pseudo_axes": "all"}}, cand)
         worse = ({"pose_net_hq": {"unsure": 15.0, "random": 10.5},
                   "pose_net_hq_candidate": {"unsure": 14.0, "random": 12.0}}, scored, None)
         before = promoted.read_bytes()
         with mock.patch.object(self.hq, "score_models", return_value=worse):
-            entry, step, run, _ = self._round()
+            entry, step, run, _ = self._round(
+                candidate={"model": {"w": 2}, "args": {"pseudo_axes": "all"}})
         self.assertFalse(entry["promoted"])
         self.assertEqual(entry["reason"], "random set worse by 1.5 deg")
         self.assertEqual(promoted.read_bytes(), before)
@@ -692,6 +699,19 @@ class RoundTest(unittest.TestCase):
         split = self.hq.load_split(self.labels / "split.json")
         self.assertEqual([r["promoted"] for r in split["rounds"]], [True, False])
         self.assertEqual(split["rounds"][1]["base"], "pose_net_hq")
+
+    def test_round_stale_candidate_not_scored(self):
+        import torch
+        self._enough_labels()
+        torch.save({"model": {}, "args": {"pseudo_axes": "all"}}, self.models / "pose_net.pt")
+        stale = self.models / "pose_net_hq_candidate.pt"
+        torch.save({"model": {"w": 0}, "args": {"pseudo_axes": "all"}}, stale)
+        with mock.patch.object(self.hq, "score_models") as sm, \
+                self.assertRaisesRegex(SystemExit, "left no"):
+            self._round(candidate=None)                 # train "succeeds" but saves nothing
+        sm.assert_not_called()
+        self.assertFalse(stale.exists())
+        self.assertFalse((self.models / "pose_net_hq.pt").exists())
 
     def test_label_crops_skips_uncut_and_blank(self):
         a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
@@ -737,6 +757,142 @@ class RoundTest(unittest.TestCase):
         self.assertAlmostEqual(scores["m"]["unsure"], 35.0, places=3)
         self.assertAlmostEqual(scores["m"]["random"], 10.0, places=3)
         self.assertIsNone(dan)
+
+
+class EmptyReportTest(unittest.TestCase):
+    def setUp(self):
+        from manneko.pose import pose_net
+        self.pn = pose_net
+
+    def test_report_empty_subset(self):
+        items = [{"truth": [10.0, 0.0, 0.0], "mode": "uncertain", "edited": False}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            geo = self.pn.report("random queue", [[12.0, 0.0, 0.0]], items,
+                                 lambda it: it["mode"] == "random")
+            none = self.pn.report("all", [], [], None)
+        self.assertEqual(len(geo), 0)
+        self.assertEqual(len(none), 0)
+        self.assertIn("n=  0", out.getvalue())
+
+    def test_evaluate_no_labels(self):
+        empty = (np.zeros((0, 256, 256, 3), np.uint8), [])
+        out = io.StringIO()
+        with mock.patch.object(self.pn, "load_human", return_value=empty), \
+                mock.patch.object(self.pn, "predict") as pr, contextlib.redirect_stdout(out):
+            res, ang, gap = self.pn.evaluate(None, "cpu")
+        pr.assert_not_called()
+        self.assertEqual(res, {})
+        self.assertEqual(len(ang), 0)
+        self.assertIn("no human labels", out.getvalue())
+
+    def test_evaluate_header_under_split(self):
+        items = [{"truth": [0.0, 0.0, 0.0], "mode": "random", "edited": True}]
+        human = (np.zeros((1, 256, 256, 3), np.uint8), items)
+        rot = (np.eye(3, dtype=np.float32)[None], np.zeros(1, np.float32))
+        for split, want, not_want in ((False, "never trained on", "train split included"),
+                                      (True, "train split included", "never trained on")):
+            out = io.StringIO()
+            with mock.patch.object(self.pn, "load_human", return_value=human), \
+                    mock.patch.object(self.pn, "predict", return_value=rot), \
+                    contextlib.redirect_stdout(out):
+                res, _, _ = self.pn.evaluate(None, "cpu", split=split)
+            self.assertIn(want, out.getvalue())
+            self.assertNotIn(not_want, out.getvalue())
+            self.assertEqual(len(res["random queue"]), 1)
+
+
+class AppTemplateTest(unittest.TestCase):
+    def test_template_falls_back_to_danbooru(self):
+        from manneko import app
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "data").mkdir()
+            shared = root / "data" / "template_fitted.json"
+            shared.write_text("{}")
+            hq = root / "data_hq"
+            (hq / "pose_fitted").mkdir(parents=True)
+            with mock.patch.object(app, "ROOT", root), mock.patch.object(app, "SOLVER_ONLY", False):
+                self.assertEqual(app.template_file(root / "data"), shared)
+                self.assertEqual(app.template_file(hq), shared)
+                self.assertEqual(app.fitted_path(hq, True), hq / "pose_fitted" / "results.csv")
+                self.assertIsNone(app.fitted_path(hq, False))
+                own = hq / "template_fitted.json"
+                own.write_text("{}")
+                self.assertEqual(app.template_file(hq), own)
+                own.unlink()
+                shared.unlink()
+                self.assertIsNone(app.template_file(hq))
+                self.assertIsNone(app.fitted_path(hq, True))
+
+
+class PixivDownloadTodoTest(unittest.TestCase):
+    def test_imported_works_not_refetched(self):
+        from manneko.pipeline import pixiv_ranking as pr
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            hq = root / "data_hq"
+            incoming = hq / "incoming"
+            for sub in (incoming, hq / "images", hq / "duplicates"):
+                sub.mkdir(parents=True)
+            (incoming / "1.jpg").write_bytes(b"x")              # staged
+            (hq / "images" / "2.jpg").write_bytes(b"x")         # imported
+            (hq / "duplicates" / "3.jpg").write_bytes(b"x")     # a duplicate
+            (hq / "duplicates" / "4_1234.jpg").write_bytes(b"x")  # a renamed duplicate
+            with open(hq / "sources.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["id", "source"])
+                w.writeheader()
+                w.writerow({"id": "5", "source": "pixiv"})       # row, file elsewhere
+            keep = [{"illust_id": i} for i in range(1, 8)]
+            todo = pr.todo_works(keep, incoming, hq)
+            self.assertEqual([w["illust_id"] for w in todo], [6, 7])
+            self.assertEqual(len(pr.todo_works(keep, incoming, root / "nothing")), 6)
+
+
+class PixivReportTest(unittest.TestCase):
+    def test_report_only_pixiv(self):
+        import argparse
+        from manneko.pose import estimate_pose as ep
+        from manneko.pipeline import pixiv_ranking as pr
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            data, hq = root / "data", root / "data_hq"
+            (data / "pixiv").mkdir(parents=True)
+            (hq / "images").mkdir(parents=True)
+            (hq / "pose").mkdir()
+            (data / "pixiv" / "rankings.jsonl").write_text(json.dumps(
+                {"illust_id": 100, "rank": 3, "date": "20251101", "rating_count": 1,
+                 "view_count": 1, "user_name": "A"}) + "\n", encoding="utf-8")
+            osu = str(OSU_BASE + 1)
+            with open(hq / "sources.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["id", "source"])
+                w.writeheader()
+                w.writerow({"id": "100", "source": "pixiv"})
+                w.writerow({"id": "101", "source": "pixiv"})
+                w.writerow({"id": osu, "source": "osu"})
+            rows = []
+            for img in ("100", "101", osu):
+                row = {k: "" for k in ep.RESULT_FIELDS}
+                row.update(image=f"{img}.jpg", face="0", bbox="0 0 300 300", yaw="10", pitch="0",
+                           roll="0", n_points="11", rel_error="0.02", det_score="0.99",
+                           ambiguous="False")
+                rows.append(row)
+            with open(hq / "pose" / "results.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=ep.RESULT_FIELDS)
+                w.writeheader()
+                w.writerows(rows)
+            (hq / "pose" / "processed.txt").write_text(
+                "\n".join(f"{i}.jpg" for i in ("100", "101", osu)), encoding="utf-8")
+            args = argparse.Namespace(data=data, images=hq / "images", pose=hq / "pose",
+                                      min_face_score=0.7, min_points=9, max_error=0.15)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pr.cmd_report(args)
+            self.assertIn("Images measured: 2 ", out.getvalue())
+            page = (data / "pixiv" / "gallery.html").read_text(encoding="utf-8")
+            self.assertIn("../../data_hq/images/100.jpg", page)
+            self.assertIn("../../data_hq/images/101.jpg", page)
+            self.assertNotIn(osu, page)
 
 
 if __name__ == "__main__":

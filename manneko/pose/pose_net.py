@@ -580,21 +580,30 @@ def report(name, est_ang, items, subset=None):
         r = ep.angles_to_rotation(*a).T @ ep.angles_to_rotation(*it["truth"])
         geo.append(math.degrees(math.acos(np.clip((np.trace(r) - 1) / 2, -1, 1))))
     errs, geo = np.array(errs), np.array(geo)
+    if not len(geo):
+        print(f"  {name:26s} n={0:3d}", flush=True)
+        return geo
     print(f"  {name:26s} n={len(geo):3d}  MAE y/p/r {errs[:, 0].mean():5.1f} {errs[:, 1].mean():5.1f} "
           f"{errs[:, 2].mean():5.1f}  rot mean {geo.mean():5.1f} med {np.median(geo):5.1f}  "
           f">15: {np.mean(geo > 15) * 100:3.0f}%  >30: {np.mean(geo > 30) * 100:3.0f}%", flush=True)
     return geo
 
 
-def evaluate(model, device, real=None, synth_val=None, verbose=True):
+def evaluate(model, device, real=None, synth_val=None, verbose=True, split=False):
+    """split: training used --split, so the human labels include the train-split ones."""
     crops, items = load_human()
-    rots, gap = predict(model, crops, device)
-    ang = matrix_to_angles_np(rots)
     out = {}
-    print("Human labels (never trained on):")
-    for label, sub in (("all", None), ("random queue", lambda it: it["mode"] == "random"),
-                       ("edited by human", lambda it: it["edited"])):
-        out[label] = report(label, ang, items, sub)
+    if not items:
+        print("Human labels: no human labels to score", flush=True)
+        ang, gap = np.zeros((0, 3), np.float32), np.zeros(0, np.float32)
+    else:
+        rots, gap = predict(model, crops, device)
+        ang = matrix_to_angles_np(rots)
+        print("Human labels (all HQ labels, train split included):" if split
+              else "Human labels (never trained on):")
+        for label, sub in (("all", None), ("random queue", lambda it: it["mode"] == "random"),
+                           ("edited by human", lambda it: it["edited"])):
+            out[label] = report(label, ang, items, sub)
     if synth_val is not None:
         r, _ = predict(model, synth_val["crops"], device)
         gt = torch.from_numpy(angles_to_matrix_np(synth_val["angles"]))
@@ -772,7 +781,7 @@ def train(args) -> None:
                   f"{(time.time() - start) / step:.2f} s/step", flush=True)
             log = dict(s=0.0, p=0.0, t=0.0, h=0.0, n=0)
         if step % args.eval_every == 0 or step == args.steps:
-            evaluate(model, device, real, synth_val)
+            evaluate(model, device, real, synth_val, split=args.split is not None)
             torch.save({"model": model.state_dict(), "step": step, "args": checkpoint_args(args)},
                        OUT / f"{args.name}.pt")
     print(f"saved {OUT / (args.name + '.pt')}")

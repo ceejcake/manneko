@@ -642,11 +642,13 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
         raise SystemExit(f"round: base checkpoint {base_path} missing")
     axes = base_pseudo_axes(base_path)
     print(f"round: base {base}, --pseudo-axes {axes}", flush=True)
+    cand_path = pn.OUT / f"{CANDIDATE}.pt"
+    # last round's candidate must not be scored if this train step saves nothing
+    cand_path.unlink(missing_ok=True)
     _run_step("train candidate", [
         "-m", "manneko.pose.pose_net", "train", "--data", data, "--labels", labels,
         "--split", split_path, "--init", base_path, "--name", CANDIDATE,
         "--steps", steps, "--pseudo-axes", axes], tag="round")
-    cand_path = pn.OUT / f"{CANDIDATE}.pt"
     if not cand_path.exists():
         raise SystemExit(f"round: training left no {cand_path}")
     scores, n, dan = score_models([base, CANDIDATE], data, labels, split)
