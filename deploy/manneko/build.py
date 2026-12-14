@@ -17,10 +17,12 @@ Never touches web/, data/ or labels/: the page files are patched copies.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import shutil
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -33,7 +35,7 @@ OUT = ROOT / "dist" / "manneko"
 SITE, BUCKET = OUT / "site", OUT / "bucket"
 
 PAGE_FILES = ["browse.js", "browse.css", "practice.css", "practice.js", "head.js", "orientation.js",
-              "quality.js", "remove.js", "aspects.js", "toolbar.js", "tag-filters.js"]
+              "quality.js", "remove.js", "aspects.js", "toolbar.js", "tag-filters.js", "filter-labels.js"]
 PAGE_DIRS = ["fonts", "vendor", "models"]
 
 # Public-build patches: (file, old, new). Each old text must occur exactly once, so a change in
@@ -64,7 +66,16 @@ label.check:has(#straighten) { display: none !important; }
 """
 
 
-def build_site(refs: list[dict], feedback: dict) -> None:
+def build_info(web_manifest: dict) -> list[str]:
+    """The line under the logo: when the pose model last ran (data/final.csv) and which quality filter
+    picked the images (filter-version.json from twitter-likes-sorter's export_references.py)."""
+    pose = time.strftime("%Y-%m-%d", time.localtime((ROOT / "data" / "final.csv").stat().st_mtime))
+    f = web_manifest.get("filter")
+    filt = f"quality filter {f['trained']} ({f['labels']:,} labels)" if f else "quality filter (unversioned)"
+    return [f"Beta · pose model {pose}", filt[0].upper() + filt[1:]]
+
+
+def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) -> None:
     if SITE.exists():
         shutil.rmtree(SITE)
     (SITE / "api").mkdir(parents=True)
@@ -79,6 +90,14 @@ def build_site(refs: list[dict], feedback: dict) -> None:
         if text.count(old) != 1:
             sys.exit(f"patch for {name} no longer matches web/{name}: {old[:60]!r}")
         p.write_text(text.replace(old, new), encoding="utf8")
+    if info:
+        page = SITE / "index.html"
+        old = '<p class="build-info" id="build-info" hidden></p>'
+        text = page.read_text(encoding="utf8")
+        if text.count(old) != 1:
+            sys.exit(f"build info slot no longer matches web/browse.html: {old!r}")
+        lines = "".join(f"<span>{html.escape(line)}</span>" for line in info)
+        page.write_text(text.replace(old, f'<p class="build-info" id="build-info">{lines}</p>'), encoding="utf8")
     (SITE / "public.css").write_text(PUBLIC_CSS, encoding="utf8")
     (SITE / "api/refs.json").write_text(json.dumps({"source": "", "refs": refs, "hidden": []},
                                                    separators=(",", ":")), encoding="utf8")
@@ -97,7 +116,8 @@ def main() -> None:
     feedback = queue.feedback()
     hidden = set(feedback["hidden"])
 
-    web = json.loads((WEB_EXPORT / "web-manifest.json").read_text(encoding="utf8"))["images"]
+    web_manifest = json.loads((WEB_EXPORT / "web-manifest.json").read_text(encoding="utf8"))
+    web = web_manifest["images"]
     full = {int(e["id"].split("/")[1]): e for e in web if e["source"] == "danbooru"}
 
     refs, sizes, boxes = [], {}, {}
@@ -118,9 +138,11 @@ def main() -> None:
     keys = {r["key"] for r in refs}
     public_feedback = {"edits": {k: v for k, v in feedback["edits"].items() if k in keys},
                        "hidden": [], "quality": {}, "human_confidence": {}, "reserved": []}
-    build_site(refs, public_feedback)
+    info = build_info(web_manifest)
+    build_site(refs, public_feedback, info)
     print(f"{len(refs):,} references from {len({r['id'] for r in refs}):,} images "
           f"(of {len(all_refs):,} local references); {len(public_feedback['edits']):,} hand-corrected angles")
+    print(f"Under the logo: {' / '.join(info)}")
 
     (BUCKET / "thumb").mkdir(parents=True, exist_ok=True)
     # Face crops are kept between builds; one is remade when its face box changed since the
