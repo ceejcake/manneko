@@ -4,6 +4,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import cv2
@@ -238,6 +239,85 @@ class ImportPixivTest(unittest.TestCase):
             c2 = quiet(import_pixiv, src, rankings, data)
             self.assertEqual(c2["imported"], 0)
             self.assertEqual(len(read_csv(data / "sources.csv")), 1)
+
+
+class ImportSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.data = self.root / "data_hq"
+        self.src = self.root / "src"
+        self.src.mkdir()
+        (self.root / "pixiv").mkdir()
+        self.rank = self.root / "pixiv" / "rankings.jsonl"
+        self.rank.write_text("")
+
+    def test_pixiv_src_is_images_dir_refused(self):
+        images = self.data / "images"
+        images.mkdir(parents=True)
+        write_img(images / "5.jpg", cv2.resize(smooth_image(1), (1600, 1000)))
+        with self.assertRaises(ValueError):
+            quiet(import_pixiv, images, self.rank, self.data)
+        self.assertTrue((images / "5.jpg").exists())
+
+    def test_pixiv_existing_dest_not_overwritten(self):
+        images = self.data / "images"
+        images.mkdir(parents=True)
+        (images / "7.jpg").write_bytes(b"keep")
+        write_img(self.src / "7.jpg", cv2.resize(smooth_image(1), (900, 900)))
+        c = quiet(import_pixiv, self.src, self.rank, self.data)
+        self.assertEqual(c["conflict"], 1)
+        self.assertEqual((images / "7.jpg").read_bytes(), b"keep")
+        self.assertTrue((self.src / "7.jpg").exists())
+
+    def test_pixiv_crash_heals(self):
+        write_img(self.src / "9.jpg", cv2.resize(smooth_image(1), (900, 900)))
+        from manneko.pipeline import hq
+        real = hq._append_row
+        with mock.patch.object(hq, "_append_row", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                quiet(import_pixiv, self.src, self.rank, self.data)
+        self.assertTrue((self.src / "9.jpg").exists())
+        # crash after the row but before the file lands
+        calls = []
+
+        def row_then_fail(*a, **k):
+            real(*a, **k)
+            calls.append(1)
+        with mock.patch.object(hq, "_append_row", row_then_fail), \
+                mock.patch.object(hq.shutil, "move", side_effect=OSError("x")):
+            with self.assertRaises(OSError):
+                quiet(import_pixiv, self.src, self.rank, self.data)
+        self.assertEqual(len(read_csv(self.data / "sources.csv")), 1)
+        self.assertFalse((self.data / "images" / "9.jpg").exists())
+        quiet(import_pixiv, self.src, self.rank, self.data)
+        quiet(import_pixiv, self.src, self.rank, self.data)
+        self.assertEqual(len(read_csv(self.data / "sources.csv")), 1)
+        self.assertTrue((self.data / "images" / "9.jpg").exists())
+        self.assertFalse((self.src / "9.jpg").exists())
+
+    def test_osu_crash_heals(self):
+        songs = self.root / "Songs"
+        songs.mkdir()
+        make_set(songs, "1 X - a", cv2.resize(smooth_image(1), (1000, 900)))
+        from manneko.pipeline import hq
+        real = hq._append_row
+
+        def fail_sources(path, cols, row):
+            if Path(path).name == "sources.csv":
+                raise OSError("boom")
+            real(path, cols, row)
+        with mock.patch.object(hq, "_append_row", fail_sources):
+            with self.assertRaises(OSError):
+                quiet(import_osu, songs, self.data)
+        c = quiet(import_osu, songs, self.data)
+        quiet(import_osu, songs, self.data)
+        self.assertEqual(c["imported"], 1)
+        self.assertEqual(len(read_csv(self.data / "sources.csv")), 1)
+        self.assertEqual(len(read_csv(self.data / "osu_manifest.csv")), 1)
+        self.assertEqual([p.name for p in (self.data / "images").iterdir()],
+                         ["9000000000.jpg"])
 
 
 if __name__ == "__main__":

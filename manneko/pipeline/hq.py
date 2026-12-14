@@ -217,6 +217,12 @@ def _short(img):
     return min(img.shape[:2])
 
 
+def _write_atomic(dest, buf):
+    tmp = Path(str(dest) + ".part")
+    buf.tofile(str(tmp))
+    os.replace(tmp, dest)
+
+
 def import_osu(songs, data, quiet=False):
     songs, data = Path(songs), Path(data)
     (data / "images").mkdir(parents=True, exist_ok=True)
@@ -224,7 +230,8 @@ def import_osu(songs, data, quiet=False):
     manifest_path = data / "osu_manifest.csv"
     sources = _read_rows(sources_path)
     manifest = _read_rows(manifest_path)
-    known = {m["sha1"] for m in manifest}
+    known = {m["sha1"]: int(m["id"]) for m in manifest}
+    source_ids = {r["id"] for r in sources}
     next_n = max([int(m["id"]) - OSU_BASE + 1 for m in manifest], default=0)
     index = HashIndex(int(r["dhash"]) for r in sources if r["dhash"])
     counts = dict(imported=0, duplicate=0, small=0, unreadable=0,
@@ -251,9 +258,15 @@ def import_osu(songs, data, quiet=False):
             counts["unreadable"] += 1
             continue
         sha = hashlib.sha1(raw).hexdigest()
+        heal_id = None
         if sha in known:
-            counts["known"] += 1
-            continue
+            # manifest -> sources row -> image: a crash between them leaves a
+            # known sha with a missing row or image; finish it here
+            if (str(known[sha]) in source_ids
+                    and (data / "images" / f"{known[sha]}.jpg").exists()):
+                counts["known"] += 1
+                continue
+            heal_id = known[sha]
         img = None
         if raw:
             try:
@@ -268,7 +281,7 @@ def import_osu(songs, data, quiet=False):
             counts["small"] += 1
             continue
         h = dhash(img)
-        if index.near(h):
+        if heal_id is None and index.near(h):
             counts["duplicate"] += 1
             continue
         try:
@@ -276,17 +289,22 @@ def import_osu(songs, data, quiet=False):
         except Exception:
             counts["unreadable"] += 1
             continue
-        img_id = OSU_BASE + next_n
-        next_n += 1
-        buf.tofile(str(data / "images" / f"{img_id}.jpg"))
-        index.add(h)
-        known.add(sha)
-        _append_row(manifest_path, MANIFEST_COLS, {
-            "sha1": sha, "id": img_id, "beatmapset": folder.name,
-            "creator": osu_creator(text)})
-        _append_row(sources_path, SOURCE_COLS, {
-            "id": img_id, "source": "osu", "title": folder.name,
-            "dhash": h, "origin": str(path)})
+        if heal_id is None:
+            img_id = OSU_BASE + next_n
+            next_n += 1
+            known[sha] = img_id
+            _append_row(manifest_path, MANIFEST_COLS, {
+                "sha1": sha, "id": img_id, "beatmapset": folder.name,
+                "creator": osu_creator(text)})
+        else:
+            img_id = heal_id
+        if str(img_id) not in source_ids:
+            _append_row(sources_path, SOURCE_COLS, {
+                "id": img_id, "source": "osu", "title": folder.name,
+                "dhash": h, "origin": str(path)})
+            source_ids.add(str(img_id))
+            index.add(h)
+        _write_atomic(data / "images" / f"{img_id}.jpg", buf)
         counts["imported"] += 1
     write_selection(data)
     if not quiet:
@@ -298,51 +316,61 @@ def import_pixiv(src_images, rankings, data, quiet=False):
     src_images, rankings, data = Path(src_images), Path(rankings), Path(data)
     from manneko.pipeline.pixiv_ranking import load_works
     works = load_works(rankings.parent.parent) if rankings.exists() else {}
+    if src_images.resolve() == (data / "images").resolve():
+        raise ValueError(f"--src must not be the library's own images folder: {src_images}")
     (data / "images").mkdir(parents=True, exist_ok=True)
     dup_dir = data / "duplicates"
     sources_path = data / "sources.csv"
     sources = _read_rows(sources_path)
     present = {r["id"] for r in sources}
     index = HashIndex(int(r["dhash"]) for r in sources if r["dhash"])
-    counts = dict(imported=0, duplicate=0, small=0, unreadable=0, present=0)
+    counts = dict(imported=0, duplicate=0, small=0, unreadable=0, present=0,
+                  conflict=0)
     for src in sorted(src_images.glob("*.jpg")):
         if not src.stem.isdigit():
             continue
-        if src.stem in present:
+        dest = data / "images" / src.name
+        heal = src.stem in present
+        if heal and dest.exists():
             counts["present"] += 1
+            continue
+        if not heal and dest.exists():
+            print(f"  {dest} exists without a sources.csv row; leaving {src.name}")
+            counts["conflict"] += 1
             continue
         img = read_image(src)
         if img is None:
             counts["unreadable"] += 1
             continue
-        if _short(img) < MIN_SHORT:
-            counts["small"] += 1
-            continue
-        h = dhash(img)
-        if index.near(h):
-            dup_dir.mkdir(parents=True, exist_ok=True)
-            dest = dup_dir / src.name
-            if dest.exists():
-                dest = dup_dir / f"{src.stem}_{src.stat().st_size}.jpg"
-            shutil.move(str(src), str(dest))
-            counts["duplicate"] += 1
-            continue
-        dest = data / "images" / src.name
+        if not heal:
+            if _short(img) < MIN_SHORT:
+                counts["small"] += 1
+                continue
+            h = dhash(img)
+            if index.near(h):
+                dup_dir.mkdir(parents=True, exist_ok=True)
+                dup = dup_dir / src.name
+                if dup.exists():
+                    dup = dup_dir / f"{src.stem}_{src.stat().st_size}.jpg"
+                shutil.move(str(src), str(dup))
+                counts["duplicate"] += 1
+                continue
+            w = works.get(int(src.stem), {})
+            # row first, then the file: a crash in between is finished on rerun
+            _append_row(sources_path, SOURCE_COLS, {
+                "id": src.stem, "source": "pixiv",
+                "url": f"https://www.pixiv.net/artworks/{src.stem}",
+                "artist": w.get("user_name") or "", "title": w.get("title") or "",
+                "rank": w.get("best_rank", ""),
+                "year": (w.get("first_date") or "")[:4], "dhash": h,
+                "origin": f"https://www.pixiv.net/artworks/{src.stem}"})
+            index.add(h)
+            present.add(src.stem)
         if max(img.shape[:2]) > MAX_LONG:
-            encode_jpeg(img).tofile(str(dest))
+            _write_atomic(dest, encode_jpeg(img))
             src.unlink()
         else:
             shutil.move(str(src), str(dest))
-        w = works.get(int(src.stem), {})
-        index.add(h)
-        present.add(src.stem)
-        _append_row(sources_path, SOURCE_COLS, {
-            "id": src.stem, "source": "pixiv",
-            "url": f"https://www.pixiv.net/artworks/{src.stem}",
-            "artist": w.get("user_name") or "", "title": w.get("title") or "",
-            "rank": w.get("best_rank", ""),
-            "year": (w.get("first_date") or "")[:4], "dhash": h,
-            "origin": f"https://www.pixiv.net/artworks/{src.stem}"})
         counts["imported"] += 1
     write_selection(data)
     if not quiet:
@@ -355,7 +383,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("import-pixiv", help="move downloaded pixiv images in")
     p.add_argument("--data", type=Path, default=HQ)
-    p.add_argument("--src", type=Path, default=ROOT / "data" / "images_pixiv")
+    p.add_argument("--src", type=Path, default=ROOT / "data_hq" / "incoming")
     p.add_argument("--rankings", type=Path,
                    default=ROOT / "data" / "pixiv" / "rankings.jsonl")
     p.set_defaults(fn=lambda a: import_pixiv(a.src, a.rankings, a.data))

@@ -8,7 +8,8 @@ Images stay on this PC (data/images_pixiv is gitignored): many pixiv artists for
 so nothing from here goes into the public build.
 
   python -m manneko.pipeline.pixiv_ranking crawl --start 2025-11-01 --end 2025-11-30
-  python -m manneko.pipeline.pixiv_ranking download
+  python -m manneko.pipeline.pixiv_ranking download    # into data_hq/incoming
+  python -m manneko.pipeline.hq import-pixiv           # filter, dedupe, move to data_hq/images
   python -m manneko.pose.estimate_pose data_hq/images -o data_hq/pose --no-overlays
   python -m manneko.pipeline.pixiv_ranking report      # yield + data/pixiv/gallery.html
 
@@ -16,7 +17,7 @@ Files (under --data, default data/):
   pixiv/rankings.jsonl   one line per ranking entry (a work appears once per day it ranked)
   pixiv/crawled.txt      ranking pages already fetched
   pixiv/works.csv        the works chosen for download, best rank first
-  (download --images, default data_hq/images)/<id>.jpg  first page of each work, pixiv's 1200 px "master" size
+  (download --images, default data_hq/incoming)/<id>.jpg  first page of each work, pixiv's 1200 px "master" size
 """
 
 from __future__ import annotations
@@ -348,8 +349,9 @@ def main():
     p.add_argument("--limit", type=int, default=0, help="only the N best-ranked works")
     p.add_argument("--since", help="only works that first ranked on or after this day, YYYY-MM-DD")
     p.add_argument("--delay", type=float, default=2.0, help="seconds between image requests")
-    p.add_argument("--images", type=Path, default=ROOT / "data_hq" / "images",
-                   help="where downloaded images go (default data_hq/images)")
+    p.add_argument("--images", type=Path, default=ROOT / "data_hq" / "incoming",
+                   help="staging folder for downloads (default data_hq/incoming); "
+                        "`hq import-pixiv` filters and moves them into data_hq/images")
     p.set_defaults(fn=cmd_download)
 
     p = sub.add_parser("report", help="usable-face yield and a gallery, after estimate_pose")
