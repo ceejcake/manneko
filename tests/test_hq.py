@@ -342,11 +342,11 @@ class PixivOriginalSizeTest(unittest.TestCase):
             self.assertTrue((src / "2.jpg").exists())
 
 
-def label_row(sha, key=None, img_id=None, conf=None, yaw=0.0):
+def label_row(sha, key=None, img_id=None, conf=None, yaw=0.0, mode="uncertain"):
     row = {"sha1": sha, "image": f"images/{sha}.jpg", "bbox": [0, 0, 10, 10],
            "label": {"yaw": yaw, "pitch": 0.0, "roll": 0.0}}
     if key is not None or img_id is not None:
-        row["source"] = {"key": key, "id": img_id, "face": 0, "mode": "uncertain"}
+        row["source"] = {"key": key, "id": img_id, "face": 0, "mode": mode}
     if conf is not None:
         row["human_confidence"] = conf
     return row
@@ -373,7 +373,7 @@ class HumanStreamTest(unittest.TestCase):
             (self.images / f"{i}.jpg").write_bytes(b"x")
         old = label_row(a, key="k1", img_id=1, yaw=10.0)
         new = label_row(a, key="k1", img_id=1, yaw=20.0)
-        rows = [old, label_row(b, key="k2", img_id=2), label_row(c, key="k3", img_id=3),
+        rows = [old, label_row(b, key="k2", img_id=2), label_row(c, key="k3", img_id=3, mode="random"),
                 new, label_row(d)]        # d: no split entry -> never used
         split = split_of(**{a: (0, "train"), b: (1, "heldout"), c: (2, "random")})
         with contextlib.redirect_stdout(io.StringIO()):
@@ -384,6 +384,23 @@ class HumanStreamTest(unittest.TestCase):
         self.assertIs(train[0], new)
         self.assertEqual([r["sha1"] for r in held], [b])
         self.assertEqual([r["sha1"] for r in rand], [c])
+
+    def test_human_rows_random_mode_never_trained(self):
+        a, b, c = "a" * 40, "b" * 40, "c" * 40
+        for i in (1, 2, 3):
+            (self.images / f"{i}.jpg").write_bytes(b"x")
+        rand_on_train = label_row(a, key="k1", img_id=1, mode="random")   # image already assigned train
+        rand_on_held = label_row(b, key="k2", img_id=2, mode="random")    # image already assigned heldout
+        rand_no_entry = label_row(c, key="k3", img_id=3, mode="random")
+        rows = [rand_on_train, rand_on_held, rand_no_entry]
+        split = split_of(**{a: (0, "train"), b: (1 << 40, "heldout")})
+        with contextlib.redirect_stdout(io.StringIO()):
+            train = self.pn.human_rows(rows, split, self.images, "train")
+            held = self.pn.human_rows(rows, split, self.images, "heldout")
+            rand = self.pn.human_rows(rows, split, self.images, "random")
+        self.assertEqual(train, [])
+        self.assertEqual(held, [])
+        self.assertEqual([r["sha1"] for r in rand], [a, b, c])
 
     def test_human_rows_direct_labels_each_own_key(self):
         a = "a" * 40
@@ -439,7 +456,8 @@ class HumanStreamTest(unittest.TestCase):
         crops[2] += 9
         np.save(data / "crops/labels.npy", crops)
         (data / "crops/labels_index.json").write_text(json.dumps([a, b, d]))
-        split = split_of(**{a: (0, "train"), b: (1, "train"), c: (2, "train"),
+        far = (1 << 40) - 1
+        split = split_of(**{a: (far, "train"), b: (far << 1, "train"), c: (far << 2, "train"),
                             d: (3, "heldout")})
         with mock.patch.object(self.pn, "DATA", data), mock.patch.object(self.pn, "LABELS", labels), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -452,6 +470,36 @@ class HumanStreamTest(unittest.TestCase):
         want = self.pn.angles_to_matrix_np(np.array([[30.0, 0, 0]], np.float32))
         self.assertTrue(np.allclose(h["rots"], want, atol=1e-5))
 
+
+    def test_load_human_train_drops_near_held_out(self):
+        near, keep, rand_img, held, same_as_rand = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+        data, labels = self.root / "data_hq", self.root / "labels_hq"
+        (data / "crops").mkdir(parents=True)
+        (data / "images").mkdir()
+        labels.mkdir()
+        for i in range(1, 6):
+            (data / "images" / f"{i}.jpg").write_bytes(b"x")
+        rows = [label_row(near, key="k1", img_id=1),
+                label_row(keep, key="k2", img_id=2, yaw=15.0),
+                label_row(rand_img, key="k3", img_id=3, mode="random"),   # its entry says train
+                label_row(held, key="k4", img_id=4),
+                label_row(same_as_rand, key="k5", img_id=5)]
+        (labels / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
+                                             encoding="utf-8")
+        np.save(data / "crops/labels.npy", np.full((5, 256, 256, 3), 5, np.uint8))
+        (data / "crops/labels_index.json").write_text(json.dumps([r["sha1"] for r in rows]))
+        far, rh = (1 << 40) - 1, 0xFFFF << 44
+        split = split_of(**{near: (0b1111_1111, "train"),          # 8 bits from the held-out hash 0
+                            keep: (far, "train"),                    # far from everything
+                            rand_img: (rh, "train"),
+                            held: (0, "heldout"),
+                            same_as_rand: (rh | 0b11, "train")})     # 2 bits from the random image
+        with mock.patch.object(self.pn, "DATA", data), mock.patch.object(self.pn, "LABELS", labels), \
+                contextlib.redirect_stdout(io.StringIO()):
+            h = self.pn.load_human_train(split)
+        self.assertEqual(len(h["rots"]), 1)
+        want = self.pn.angles_to_matrix_np(np.array([[15.0, 0, 0]], np.float32))
+        self.assertTrue(np.allclose(h["rots"], want, atol=1e-5))
 
     def test_checkpoint_args_load_with_weights_only(self):
         import argparse

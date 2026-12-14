@@ -367,19 +367,25 @@ def load_human():
 # ---------------------------------------------------------------------------
 
 def human_rows(rows: list[dict], split: dict, images_dir: Path, which: str) -> list[dict]:
-    """The latest label per source key whose image is in split `which` ("train"|"heldout"|"random").
+    """The latest label per source key in set `which` ("train"|"heldout"|"random").
 
-    Labels without a split entry are left out. A label whose library image (source.id) is
-    no longer in images_dir is skipped; labels without an id keep their own image.
-    Returns the row dicts themselves (not copies).
+    "random" is every random-mode label, whatever its image's split entry says (the split is
+    per image, so a random label on an image already assigned "train" keeps that entry).
+    "train" and "heldout" go by the image's split entry and never include random-mode
+    labels. Labels without a split entry are left out of those two. A label whose library
+    image (source.id) is no longer in images_dir is skipped; labels without an id keep their
+    own image. Returns the row dicts themselves (not copies).
     """
     latest = {}
     for i, row in enumerate(rows):
         src = row.get("source") or {}
         latest[src.get("key") or f"direct_{i}"] = row
     assigned = split.get("assigned", {})
-    picked = [r for r in latest.values()
-              if (assigned.get(r.get("sha1")) or {}).get("split") == which]
+    if which == "random":
+        picked = [r for r in latest.values() if is_random(r)]
+    else:
+        picked = [r for r in latest.values()
+                  if not is_random(r) and (assigned.get(r.get("sha1")) or {}).get("split") == which]
     stems = None
     kept, missing = [], 0
     for r in picked:
@@ -396,6 +402,10 @@ def human_rows(rows: list[dict], split: dict, images_dir: Path, which: str) -> l
     return kept
 
 
+def is_random(row: dict) -> bool:
+    return (row.get("source") or {}).get("mode") == "random"
+
+
 def human_weight(row: dict) -> float:
     """The labeller's confidence (1-10) as a weight; unrated labels count half."""
     c = row.get("human_confidence")
@@ -404,9 +414,16 @@ def human_weight(row: dict) -> float:
 
 def load_human_train(split: dict) -> dict | None:
     """Crops, rotations and weights of the train-split human labels, or None if there are none."""
-    rows = [json.loads(line) for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines()
-            if line.strip()]
+    rows = read_label_rows()
     train = human_rows(rows, split, DATA / "images", "train")
+    # A near-duplicate of a test image must not be learned from: drop train labels whose
+    # image is within SPLIT_DIST of a held-out or random label image.
+    assigned = split.get("assigned", {})
+    own = np.array([assigned[r["sha1"]]["hash"] for r in train], np.uint64)
+    near = near_hashes(own, held_hashes(split, rows))
+    if near.any():
+        print(f"human labels: {int(near.sum())} train labels near a held-out/random image left out", flush=True)
+    train = [r for r, n in zip(train, near) if not n]
     if not train:
         return None
     crops = np.load(DATA / "crops/labels.npy", mmap_mode="r")
@@ -441,23 +458,47 @@ def read_dhashes(path: Path) -> dict[str, int]:
         return {r["id"]: int(r["dhash"]) for r in csv.DictReader(fh) if r.get("dhash")}
 
 
-def near_held_out(stems: np.ndarray, dhashes: dict[str, int], split: dict, dist: int | None = None) -> np.ndarray:
-    """Per face: is its image within `dist` bits of a held-out or random label image?"""
+def read_label_rows() -> list[dict]:
+    path = LABELS / "labels.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
+
+
+def held_hashes(split: dict, rows: list[dict] = ()) -> np.ndarray:
+    """dHashes of every held-out or random label image: split entries marked heldout/random,
+    plus the images of random-mode labels whose entry says train."""
+    assigned = split.get("assigned", {})
+    held = {e["hash"] for e in assigned.values() if e["split"] in ("heldout", "random")}
+    held |= {assigned[r["sha1"]]["hash"] for r in rows if is_random(r) and r.get("sha1") in assigned}
+    return np.array(sorted(held), np.uint64)
+
+
+def near_hashes(h: np.ndarray, held: np.ndarray, dist: int | None = None) -> np.ndarray:
+    """Per hash in h: within `dist` (default SPLIT_DIST) bits of any hash in held?"""
     from manneko.pipeline.hq import SPLIT_DIST
     dist = SPLIT_DIST if dist is None else dist
-    held = np.array([e["hash"] for e in split.get("assigned", {}).values()
-                     if e["split"] in ("heldout", "random")], np.uint64)
+    h, held = np.asarray(h, np.uint64), np.asarray(held, np.uint64)
+    near = np.zeros(len(h), bool)
+    if not len(held):
+        return near
+    for s in range(0, len(h), 4096):
+        bits = np.bitwise_count(h[s:s + 4096, None] ^ held[None, :])
+        near[s:s + 4096] = (bits <= dist).any(1)
+    return near
+
+
+def near_held_out(stems: np.ndarray, dhashes: dict[str, int], split: dict, dist: int | None = None,
+                  rows: list[dict] = ()) -> np.ndarray:
+    """Per face: is its image within `dist` bits of a held-out or random label image?"""
+    held = held_hashes(split, rows)
     out = np.zeros(len(stems), bool)
     if not len(held) or not len(stems):
         return out
     uniq, inv = np.unique(np.asarray(stems).astype(str), return_inverse=True)
     has = np.array([u in dhashes for u in uniq])
     h = np.array([dhashes.get(u, 0) for u in uniq], np.uint64)
-    near = np.zeros(len(uniq), bool)
-    for s in range(0, len(uniq), 4096):
-        bits = np.bitwise_count(h[s:s + 4096, None] ^ held[None, :])
-        near[s:s + 4096] = (bits <= dist).any(1)
-    return (near & has)[inv.reshape(-1)]
+    return (near_hashes(h, held, dist) & has)[inv.reshape(-1)]
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +672,7 @@ def train(args) -> None:
         from manneko.pipeline.hq import load_split
         split = load_split(args.split)
         # Pictures near a held-out or random label image stay out of the pseudo-labels too.
-        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), split)
+        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), split, rows=read_label_rows())
         real["blocked"] = real["blocked"] | near
         print(f"split {args.split}: {int(near.sum()):,} library faces near held-out label images blocked",
               flush=True)
