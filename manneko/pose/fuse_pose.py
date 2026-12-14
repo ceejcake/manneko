@@ -15,6 +15,7 @@ and these columns are added:
 
 from __future__ import annotations
 
+import argparse
 import csv
 import sys
 from collections import Counter
@@ -30,8 +31,10 @@ EXTRA = ["conf", "source", "gap", "flip_gap", "reasons", "solver_yaw", "solver_p
          "net_yaw", "net_pitch", "net_roll"]
 
 
-def main() -> None:
-    data = ROOT / "data"
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", type=Path, default=ROOT / "data")
+    data = ap.parse_args(argv).data
     net = np.load(data / "pose_net/library.npz")
     index = {(str(f), str(a), str(b)): i for i, (f, a, b) in enumerate(zip(net["image"], net["face"], net["bbox"]))}
     with open(data / "pose_fitted/results.csv", encoding="utf8") as fh:

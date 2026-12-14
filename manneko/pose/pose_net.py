@@ -40,6 +40,8 @@ from manneko.pose import estimate_pose as ep
 from manneko import ROOT
 
 DATA = ROOT / "data"
+SYNTH_DATA = ROOT / "data"      # synthetic renders always live here, even when DATA is data_hq
+LABELS = ROOT / "labels"
 BACKBONE = ROOT / "models/wd-convnext-tagger-v3/model.safetensors"
 OUT = ROOT / "models/pose_net"
 HOLDOUT_MODELS = ("AvatarSample_C", "Sendagaya_Shino")
@@ -285,7 +287,7 @@ def assess(row: dict) -> float:
 
 def label_image_ids() -> set[str]:
     ids = set()
-    for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines():
+    for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines():
         if line.strip():
             row = json.loads(line)
             src = row.get("source") or {}
@@ -327,7 +329,7 @@ def load_real(pseudo_path: Path | None = None):
 
 def load_synth(names=None, exclude=()):
     crops, angles, owner = [], [], []
-    for path in sorted((DATA / "crops").glob("synth*_*.npz")):
+    for path in sorted((SYNTH_DATA / "crops").glob("synth*_*.npz")):
         name = path.stem.split("_", 1)[1]
         if (names and name not in names) or name in exclude:
             continue
@@ -341,7 +343,7 @@ def load_synth(names=None, exclude=()):
 
 
 def load_human():
-    rows = [json.loads(line) for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines()
+    rows = [json.loads(line) for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines()
             if line.strip()]
     crops = np.load(DATA / "crops/labels.npy")
     rows = rows[:len(crops)]   # labels saved after the crops were cut wait for the next pose_data.py labels
@@ -604,6 +606,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["train", "eval", "predict", "selftest"])
     ap.add_argument("--name", default="pose_net")
+    ap.add_argument("--data", type=Path, default=ROOT / "data", help="library folder (crops, pose_fitted, candidates)")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels", help="folder with labels.jsonl")
     ap.add_argument("--steps", type=int, default=6000)
     ap.add_argument("--lr", type=float, default=8e-5)
     ap.add_argument("--n-synth", type=int, default=20)
@@ -625,6 +629,8 @@ def main() -> None:
     ap.add_argument("--init", type=Path, help="start from this checkpoint")
     ap.add_argument("--pseudo", type=Path, help="npz with angles+conf replacing the stored solver poses")
     args = ap.parse_args()
+    global DATA, LABELS
+    DATA, LABELS = args.data, args.labels
     sys.stdout.reconfigure(errors="replace")
     if args.mode == "selftest":
         self_test()

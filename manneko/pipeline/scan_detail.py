@@ -59,4 +59,7 @@ def main(data=DATA):
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data", type=Path, default=DATA)
+    main(ap.parse_args().data)

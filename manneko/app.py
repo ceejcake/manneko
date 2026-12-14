@@ -1024,12 +1024,15 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
     return Handler
 
 
+NET_NAME = "pose_net"
+
+
 def load_network(device: str):
     """(model, device) for the pose network, or None when it is not installed here.
 
     The checker works without it: estimates then come from the landmark solver alone.
     """
-    name = "pose_net"
+    name = NET_NAME
     if USE_V4:
         from manneko.pose.pose_v4 import CHECKPOINT
         name = CHECKPOINT
@@ -1067,14 +1070,23 @@ def main() -> None:
     ap.add_argument("--focal-scale", type=float, default=3.0)
     ap.add_argument("--data", type=Path, default=ROOT / "data",
                     help="folder with final.csv and images/ for the reference browser")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels",
+                    help="folder for labels.jsonl, images/ and reference_reviews.jsonl")
+    ap.add_argument("--net", default="pose_net",
+                    help="checkpoint name under models/pose_net (falls back to pose_net if missing)")
     ap.add_argument("--no-detector", action="store_true",
                     help="skip loading the detector (reference browser only; starts instantly)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
-    global SOLVER_ONLY, USE_V4
+    global SOLVER_ONLY, USE_V4, LABEL_DIR, NET_NAME
     SOLVER_ONLY = args.solver_only
+    LABEL_DIR = args.labels
+    NET_NAME = args.net
+    if NET_NAME != "pose_net" and not (ROOT / "models" / "pose_net" / (NET_NAME + ".pt")).exists():
+        print(f"models/pose_net/{NET_NAME}.pt not found; using pose_net.", flush=True)
+        NET_NAME = "pose_net"
     USE_V4 = args.v4
     if USE_V4 and (SOLVER_ONLY or args.original or args.template):
         ap.error("--v4 requires the fitted template and combined poses")

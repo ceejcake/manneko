@@ -75,11 +75,11 @@ def do_real(args) -> None:
 
 
 def do_labels(args) -> None:
-    rows = [json.loads(line) for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines()
+    rows = [json.loads(line) for line in (args.labels / "labels.jsonl").read_text(encoding="utf8").splitlines()
             if line.strip()]
     crops = []
     for r in rows:
-        img = lc.read_image(ROOT / "labels" / r["image"])
+        img = lc.read_image(args.labels / r["image"])
         crops.append(cut(img, r["bbox"]) if img is not None else np.zeros((SIZE, SIZE, 3), np.uint8))
     out = args.data / "crops"
     out.mkdir(exist_ok=True)
@@ -154,6 +154,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["real", "labels", "synth"])
     ap.add_argument("--data", type=Path, default=ROOT / "data")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels")
     ap.add_argument("--device", default=None)
     ap.add_argument("--set", default="synth", help="synth mode: folder under data/ (synth, synth2)")
     ap.add_argument("--partial", action="store_true", help="synth: also take sets still being rendered")
