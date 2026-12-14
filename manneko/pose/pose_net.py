@@ -319,9 +319,11 @@ def load_real(pseudo_path: Path | None = None):
     for s in stems:
         faces_per_image[s] = faces_per_image.get(s, 0) + 1
     single = np.array([faces_per_image[s] == 1 for s in stems])
-    import pyarrow.parquet as pq
-    tags = pq.read_table(DATA / "candidates.parquet", columns=["id", "tags"]).to_pandas()
-    tagmap = {str(i): set(t.split()) for i, t in zip(tags["id"], tags["tags"])}
+    tagmap = {}
+    if (DATA / "candidates.parquet").exists():   # the HQ library has no tag table
+        import pyarrow.parquet as pq
+        tags = pq.read_table(DATA / "candidates.parquet", columns=["id", "tags"]).to_pandas()
+        tagmap = {str(i): set(t.split()) for i, t in zip(tags["id"], tags["tags"])}
     profile = np.array([single[i] and "profile" in tagmap.get(s, ()) for i, s in enumerate(stems)])
     return dict(crops=crops, angles=ang, conf=conf, ok=idx["ok"], blocked=blocked, profile=profile,
                 stems=stems, single=single, tagmap=tagmap, index=idx)

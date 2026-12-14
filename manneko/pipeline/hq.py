@@ -378,6 +378,55 @@ def import_pixiv(src_images, rankings, data, quiet=False):
     return counts
 
 
+# ---------------------------------------------------------------------------
+# Measure: poses, crops, network, fusion
+# ---------------------------------------------------------------------------
+
+def default_net():
+    return "pose_net_hq" if (ROOT / "models" / "pose_net"
+                             / "pose_net_hq.pt").exists() else "pose_net"
+
+
+def _run_step(name, args):
+    import subprocess
+    import sys
+    print(f"== measure: {name}", flush=True)
+    r = subprocess.run([sys.executable, *map(str, args)], cwd=str(ROOT))
+    if r.returncode:
+        raise SystemExit(f"measure: step '{name}' failed (exit {r.returncode})")
+
+
+def _select(data, pose):
+    import argparse as _ap
+    from manneko.pipeline import danbooru_pipeline
+    old = danbooru_pipeline.DATA
+    danbooru_pipeline.DATA = Path(data).resolve()
+    try:
+        danbooru_pipeline.cmd_select(_ap.Namespace(
+            pose=str(pose), min_face_score=0.7, min_points=9,
+            max_error=0.15, keep_ambiguous=False))
+    finally:
+        danbooru_pipeline.DATA = old
+
+
+def measure(data, net):
+    data = Path(data).resolve()
+    template = ROOT / "data" / "template_fitted.json"
+    est = ["-m", "manneko.pose.estimate_pose", data / "images"]
+    _run_step("estimate_pose", est + ["-o", data / "pose", "--no-overlays"])
+    _run_step("estimate_pose (fitted)", est + [
+        "-o", data / "pose_fitted", "--no-overlays", "--template", template])
+    print("== measure: select", flush=True)
+    _select(data, data / "pose")
+    _run_step("scan_detail", ["-m", "manneko.pipeline.scan_detail",
+                              "--data", data])
+    _run_step("pose_data real", ["-m", "manneko.pose.pose_data", "real",
+                                 "--data", data])
+    _run_step("pose_net predict", ["-m", "manneko.pose.pose_net", "predict",
+                                   "--data", data, "--name", net])
+    _run_step("fuse_pose", ["-m", "manneko.pose.fuse_pose", "--data", data])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="High-quality library tools")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -391,6 +440,10 @@ def main(argv=None):
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--songs", type=Path, required=True)
     p.set_defaults(fn=lambda a: import_osu(a.songs, a.data))
+    p = sub.add_parser("measure", help="poses, crops, network, fusion")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--net", default=None)
+    p.set_defaults(fn=lambda a: measure(a.data, a.net or default_net()))
     args = ap.parse_args(argv)
     args.fn(args)
 
