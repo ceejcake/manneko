@@ -9,7 +9,10 @@ Angle convention (degrees, relative to the camera):
     roll  > 0 : head tilted clockwise on screen
 
 Usage:
-    python -m manneko.pose.estimate_pose path/to/image_or_folder [-o results] [--show-indices]
+    python -m manneko.pose.estimate_pose path/to/image_or_folder [-o results] [--show-indices] [--turns]
+
+--turns also detects in the picture turned by 90/180/270 degrees, so upside-down and sideways
+heads are solved where they look upright; angles and boxes are reported in the original picture.
 """
 
 from __future__ import annotations
@@ -345,6 +348,131 @@ def heuristic_angles(pts: dict, template: dict) -> tuple[float | None, float | N
 
 
 # ---------------------------------------------------------------------------
+# Turned pictures: the detector only knows upright faces, so upside-down and
+# sideways heads are looked for in the picture turned by 90/180/270 degrees.
+# A turn is clockwise on screen (the same sense as roll): 90 = cv2.ROTATE_90_CLOCKWISE.
+# ---------------------------------------------------------------------------
+
+TURNS = (0, 90, 180, 270)
+_ROTATE = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
+
+def turn_image(img: np.ndarray, turn: int) -> np.ndarray:
+    return cv2.rotate(img, _ROTATE[turn]) if turn else img
+
+
+def points_back(pts: np.ndarray, turn: int, w: int, h: int) -> np.ndarray:
+    """Points (x, y, ...) in the turned picture -> the original w x h picture. Extra columns are kept."""
+    out = np.array(pts, dtype=np.float64, copy=True)
+    u, v = out[:, 0].copy(), out[:, 1].copy()
+    if turn == 90:
+        out[:, 0], out[:, 1] = v, h - u
+    elif turn == 180:
+        out[:, 0], out[:, 1] = w - u, h - v
+    elif turn == 270:
+        out[:, 0], out[:, 1] = w - v, u
+    return out
+
+
+def box_back(box, turn: int, w: int, h: int) -> list[float]:
+    """Box (x0, y0, x1, y1[, score]) in the turned picture -> (x0, y0, x1, y1) in the original picture."""
+    p = points_back(np.array([[box[0], box[1]], [box[2], box[3]]], dtype=np.float64), turn, w, h)
+    return [float(v) for v in (*p.min(0), *p.max(0))]
+
+
+def _wrap(angle: float) -> float:
+    return (angle + 180.) % 360. - 180.
+
+
+def pose_back(pose: dict, turn: int) -> dict:
+    """A pose solved in the turned picture -> the same head in the original picture.
+
+    Turning the picture rotates the camera about its optical axis, so the head rotation
+    is mapped as a matrix (R_orig = Rz(-turn) @ R_turned), as the straighten step in
+    pose_net does. In our yaw/pitch/roll convention yaw and pitch give the facing
+    direction on screen, so they change too: 180 negates them, 90/270 swap them.
+    rvec/tvec, when present, are mapped for the original picture's camera_matrix.
+    """
+    out = dict(pose)
+    if not turn:
+        return out
+    undo = angles_to_rotation(0., 0., -turn)
+    rot = undo @ angles_to_rotation(pose["yaw"], pose["pitch"], pose["roll"])
+    yaw, pitch, roll = rotation_to_angles(rot)
+    out.update(yaw=float(yaw), pitch=float(pitch), roll=_wrap(float(roll)))
+    if "rvec" in pose:
+        out["rvec"] = cv2.Rodrigues(undo @ cv2.Rodrigues(np.asarray(pose["rvec"], dtype=np.float64))[0])[0]
+    if "tvec" in pose:
+        out["tvec"] = undo @ np.asarray(pose["tvec"], dtype=np.float64).reshape(3, 1)
+    return out
+
+
+def heuristic_back(h_yaw: float | None, h_roll: float | None, turn: int) -> tuple[float | None, float | None]:
+    """The 2D cross-check in the original picture. Roll turns back; yaw keeps its meaning
+    (nose toward image right) only for 180, where it flips. A sideways head has no
+    image-frame yaw estimate from the eye line, so it is left out."""
+    if not turn:
+        return h_yaw, h_roll
+    roll = None if h_roll is None else _wrap(h_roll - turn)
+    yaw = -h_yaw if (turn == 180 and h_yaw is not None) else None
+    return yaw, roll
+
+
+def _iou(a, b) -> float:
+    ix = max(0., min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0., min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy
+    return ix * iy / union if union > 0 else 0.
+
+
+def detect_faces(detector, img: np.ndarray, turns: bool, min_score: float, margin: float = 0.2) -> list[dict]:
+    """Faces with score >= min_score, optionally also looked for in the turned picture.
+
+    Each face: bbox (original picture, + score), keypoints (in `view`), turn, view (the
+    picture the face was found in). Without turns this is the detector's upright list.
+    A turned reading wins its overlap group (IoU > 0.3 with upright readings, in the
+    original picture) only when it scores >= the best upright reading + margin. Faces
+    keep the upright order; a turned winner takes the index of the upright face it
+    beat; faces found only when turned are appended, best first.
+    """
+    raw = detector(img)
+    faces = [{**f, "turn": 0, "view": img} for f in raw if f["bbox"][4] >= min_score]
+    if not turns:
+        return faces
+    h, w = img.shape[:2]
+    candidates = []
+    for turn in TURNS[1:]:
+        view = turn_image(img, turn)
+        for f in detector(view):
+            score = float(f["bbox"][4])
+            if score >= min_score:
+                box = np.array([*box_back(f["bbox"], turn, w, h), score])
+                candidates.append({**f, "bbox": box, "turn": turn, "view": view})
+    # The same head often shows up at several turns: keep its best turned reading.
+    candidates.sort(key=lambda f: -f["bbox"][4])
+    kept: list[dict] = []
+    for c in candidates:
+        if all(_iou(c["bbox"], k["bbox"]) <= 0.3 for k in kept):
+            kept.append(c)
+    upright = [f["bbox"] for f in raw]
+    slot = {id(f["bbox"]): i for i, f in enumerate(faces)}   # upright reading -> face index
+    taken: set[int] = set()
+    appended = []
+    for c in kept:
+        rivals = [b for b in upright if _iou(c["bbox"], b) > 0.3]
+        best = max(rivals, key=lambda b: b[4], default=None)
+        if best is not None and c["bbox"][4] < best[4] + margin - 1e-9:
+            continue   # upright wins ties and near-ties
+        i = slot.get(id(best)) if best is not None else None
+        if i is not None and i not in taken:
+            faces[i] = c
+            taken.add(i)
+        else:
+            appended.append(c)
+    return faces + appended
+
+
+# ---------------------------------------------------------------------------
 # Drawing
 # ---------------------------------------------------------------------------
 
@@ -495,18 +623,25 @@ def _analyze(job: tuple[str, str], img: np.ndarray | None = None) -> tuple[str, 
         img = read_image(Path(path))
     if img is None:
         return key, None
-    faces = [f for f in _WORKER["detector"](img) if f["bbox"][4] >= o["min_face_score"]]
+    turns = o.get("turns", False)
+    faces = detect_faces(_WORKER["detector"], img, turns, o["min_face_score"])
     K = camera_matrix(img.shape[1], img.shape[0], o["focal_scale"])
     overlay = img
     out_name = key.replace("/", "__").rsplit(".", 1)[0] + ".png"
     rows = []
     for i, face in enumerate(faces):
+        turn = face["turn"]
+        # A turned face is solved in the picture it was found in, then mapped back.
+        view_K = camera_matrix(face["view"].shape[1], face["view"].shape[0], o["focal_scale"]) if turn else K
         pts = semantic_points(face["keypoints"], o["min_score"])
-        pose = solve_pose(pts, template, K, weighted=o["weighted"], robust=o["robust"], adaptive=o["adaptive"])
+        pose = solve_pose(pts, template, view_K, weighted=o["weighted"], robust=o["robust"], adaptive=o["adaptive"])
         h_yaw, h_roll = heuristic_angles(pts, template)
-        if o["overlay_dir"]:
+        if turn:
+            pose = pose_back(pose, turn) if pose else None
+            h_yaw, h_roll = heuristic_back(h_yaw, h_roll, turn)
+        elif o["overlay_dir"]:   # overlays only for upright faces
             overlay = draw_overlay(overlay, face, pts, pose, template, K, o["show_indices"])
-        rows.append({
+        row = {
             "image": key,
             "face": i,
             "det_score": round(float(face["bbox"][4]), 3),
@@ -520,7 +655,10 @@ def _analyze(job: tuple[str, str], img: np.ndarray | None = None) -> tuple[str, 
             "heur_yaw": round(h_yaw, 1) if h_yaw is not None else "",
             "heur_roll": round(h_roll, 1) if h_roll is not None else "",
             "overlay": f"overlays/{out_name}" if o["overlay_dir"] else "",
-        })
+        }
+        if turns:
+            row["turn"] = turn
+        rows.append(row)
     if o["overlay_dir"]:
         write_image(Path(o["overlay_dir"]) / out_name, overlay)
     return key, rows
@@ -557,6 +695,22 @@ def _prefetch(jobs, depth: int = 8, threads: int = 3):
         yield job, img if img is not None else None
 
 
+def _check_turn_column(results_path: Path, turns: bool) -> None:
+    """Refuse to mix runs with and without --turns in one results.csv (columns would shift or vanish)."""
+    if not results_path.exists():
+        return
+    with open(results_path, encoding="utf-8") as fh:
+        header = next(csv.reader(fh), [])
+    if not header:
+        return
+    if turns and "turn" not in header:
+        raise SystemExit(f"{results_path} was written without --turns (no turn column). Use a new output "
+                         f"folder for --turns, or --overwrite to remeasure everything.")
+    if not turns and "turn" in header:
+        raise SystemExit(f"{results_path} was written with --turns (it has a turn column). Add --turns, "
+                         f"use a new output folder, or --overwrite to remeasure everything.")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input", type=Path, help="image file or folder")
@@ -578,6 +732,9 @@ def main() -> None:
                     help="re-process every image (default: skip images already in the output folder)")
     ap.add_argument("--workers", type=int, default=0,
                     help="parallel detector processes (default: 1 on GPU, several on CPU)")
+    ap.add_argument("--turns", action="store_true",
+                    help="also look for upside-down and sideways faces (detect at 0/90/180/270 degrees); "
+                         "adds a turn column to results.csv")
     args = ap.parse_args()
 
     # Windows consoles can't print many non-ASCII filenames; don't crash on them.
@@ -617,6 +774,9 @@ def main() -> None:
     # already handled (including ones with no face), so reruns only do new images.
     results_path = args.out / "results.csv"
     processed_path = args.out / "processed.txt"
+    fields = RESULT_FIELDS + ["turn"] if args.turns else RESULT_FIELDS
+    if not args.overwrite:
+        _check_turn_column(results_path, args.turns)
     acquire_lock(args.out / "estimate_pose.lock")
     old_rows: list[dict] = []
     processed: set[str] = set()
@@ -633,9 +793,9 @@ def main() -> None:
             latest = {(r["image"].replace("\\", "/"), r["face"]): r for r in old_rows}
             deduped = list(latest.values())
             processed |= {r["image"].replace("\\", "/") for r in deduped}
-            if old_fields != RESULT_FIELDS or len(deduped) != len(old_rows):
+            if old_fields != fields or len(deduped) != len(old_rows):
                 with open(results_path, "w", newline="", encoding="utf-8") as fh:
-                    writer = csv.DictWriter(fh, fieldnames=RESULT_FIELDS, extrasaction="ignore", restval="")
+                    writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore", restval="")
                     writer.writeheader()
                     writer.writerows(deduped)
                 if len(deduped) != len(old_rows):
@@ -654,7 +814,7 @@ def main() -> None:
 
     new_file = not results_path.exists()
     results_fh = open(results_path, "a", newline="", encoding="utf-8")
-    results_writer = csv.DictWriter(results_fh, fieldnames=RESULT_FIELDS)
+    results_writer = csv.DictWriter(results_fh, fieldnames=fields)
     if new_file:
         results_writer.writeheader()
     processed_fh = open(processed_path, "a", encoding="utf-8")
@@ -666,7 +826,7 @@ def main() -> None:
         return
 
     workers = min(workers, len(images))
-    opts = {"adaptive": args.adaptive, "robust": args.robust, "weighted": args.weighted, "min_face_score": args.min_face_score, "min_score": args.min_score, "focal_scale": args.focal_scale,
+    opts = {"turns": args.turns, "adaptive": args.adaptive, "robust": args.robust, "weighted": args.weighted, "min_face_score": args.min_face_score, "min_score": args.min_score, "focal_scale": args.focal_scale,
             "show_indices": args.show_indices, "overlay_dir": None if args.no_overlays else str(overlay_dir)}
     init_args = (args.detector, device, threads, template, opts)
     jobs = ((image_key(p), str(p)) for p in images)
