@@ -28,6 +28,12 @@
       "port": 8010
     },
     {
+      "name": "hq-review",
+      "runtimeExecutable": "C:\\Users\\ceejc\\head-angle-ref\\.venv-gpu\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "manneko.app", "--no-browser", "--data", "data_hq", "--labels", "labels_hq", "--net", "pose_net_hq", "--port", "8008"],
+      "port": 8008
+    },
+    {
       "name": "pixiv-gallery",
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8020", "--bind", "127.0.0.1", "--directory", "."],
