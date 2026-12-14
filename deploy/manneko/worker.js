@@ -2,7 +2,8 @@
 // The page, scripts and data are this Worker's static assets (dist/manneko/site); full views
 // (img/) and grid crops (thumb/) come from the R2 bucket. Read-only: anything but GET/HEAD is refused.
 const PREFIX = "/manneko";
-const OBJECT = /^\/(img\/\d+\.webp|thumb\/\d+_\d+\.jpg)$/;
+// Crops are WebP; the .jpg ones from before 2026-12-14 stay reachable for pages cached back then.
+const OBJECT = /^\/(img\/\d+\.webp|thumb\/\d+_\d+\.(?:webp|jpg))$/;
 
 export default {
   async fetch(request, env, ctx) {
@@ -42,8 +43,11 @@ export default {
     }
     if (!res.ok) return res;
     const out = new Response(res.body, res);
-    // Data and page change with each deploy; scripts are small. Keep both fresh.
-    out.headers.set("cache-control", "public, max-age=300");
+    // build.py gives everything the page loads an address with ?v=<hash of the file>: that address
+    // never serves anything else, so browsers keep it for good and a return visit fetches only the
+    // page. The page itself, and anything asked for without a version, stays fresh.
+    const fixed = url.searchParams.has("v") && !/(\/|\.html)$/.test(path);
+    out.headers.set("cache-control", fixed ? "public, max-age=31536000, immutable" : "public, max-age=300");
     out.headers.set("x-content-type-options", "nosniff");
     out.headers.set("referrer-policy", "strict-origin-when-cross-origin");
     return out;

@@ -512,6 +512,24 @@ class RefLibrary:
         cached = self.thumb_dir / (f"{key}_{version}_t{tilt}.jpg" if tilt else f"{key}_{version}.jpg")
         if cached.exists():
             return cached.read_bytes()
+        crop = self.face_crop(key, tilt)
+        if crop is None:
+            return None
+        ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        if not ok:
+            return None
+        self.thumb_dir.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(buf.tobytes())
+        return buf.tobytes()
+
+    def face_crop(self, key: str, tilt: float = 0.0):
+        """The grid crop as pixels (BGR, THUMB_SIZE square), before any encoding: thumbnail()
+        saves it as a JPEG, and the public build (deploy/manneko/build.py) as a WebP."""
+        self.refs()
+        ref = self._by_key.get(key)
+        if ref is None:
+            return None
+        tilt = round(tilt) if len(ref["bbox"]) == 4 and abs(tilt) >= 3 else 0
         p = self._image_path(ref["id"], ref["file"])
         if p is None:
             return None
@@ -548,12 +566,7 @@ class RefLibrary:
                                   borderMode=cv2.BORDER_CONSTANT, borderValue=(24, 24, 28))
         else:
             crop = cv2.resize(img[t:b, l:r], (self.THUMB_SIZE, self.THUMB_SIZE), interpolation=cv2.INTER_AREA)
-        ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
-        if not ok:
-            return None
-        self.thumb_dir.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(buf.tobytes())
-        return buf.tobytes()
+        return crop
 
 
 def balanced_review(ordered):
@@ -901,6 +914,22 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_picture(self, body: bytes, content_type: str) -> None:
+            """A thumbnail or image. The browser may keep it but must check back each time
+            (no-cache), so a crop remade by the pipeline shows at once; an unchanged one costs
+            an empty 304 instead of the whole file again on every redraw of the grid."""
+            etag = f'"{hashlib.md5(body).hexdigest()}"'
+            unchanged = self.headers.get("If-None-Match") == etag
+            self.send_response(HTTPStatus.NOT_MODIFIED if unchanged else HTTPStatus.OK)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            if not unchanged:
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not unchanged:
+                self.wfile.write(body)
+
         def _json(self, status: int, obj) -> None:
             self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
 
@@ -942,14 +971,14 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                     if data is None:
                         self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
                     else:
-                        self._send(HTTPStatus.OK, data, "image/jpeg")
+                        self._send_picture(data, "image/jpeg")
                     return
                 if m := re.fullmatch(r"/image/(\d+)", route):
                     found = library.image(int(m.group(1)))
                     if found is None:
                         self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
                     else:
-                        self._send(HTTPStatus.OK, *found)
+                        self._send_picture(*found)
                     return
             except Exception as e:
                 self.log_error("Error handling %s: %r", self.path, e)

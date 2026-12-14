@@ -40,6 +40,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        # The same caching as worker.js: pictures a week, versioned files for good, the rest 5 minutes.
+        query = self.path.partition("?")[2]
+        fixed = re.search(r"(^|&)v=", query) and not rel.endswith(".html")
+        self.send_header("Cache-Control", "public, max-age=604800" if rel in OBJECTS
+                         else "public, max-age=31536000, immutable" if fixed else "public, max-age=300")
         self.end_headers()
         self.wfile.write(data)
 

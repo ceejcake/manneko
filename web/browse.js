@@ -5,7 +5,7 @@ import { setupPractice } from "./practice.js";
 import { setupTagFilters } from "./tag-filters.js";
 import { setupFilterLabels } from "./filter-labels.js";
 import * as THREE from "three";
-import { anglesToR, buildLoomis, buildSphere, disposeGroup, makeHead3D, setHeadPose } from "./head.js";
+import { anglesToR, buildLoomis, buildSphere, disposeGroup, headMeshReady, makeHead3D, setHeadPose } from "./head.js";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -125,8 +125,9 @@ function geodesicDeg(A, B) {
 
 let ratings = {}, humanConfidence = {};
 let edits = {}, reserved = new Set(), feedbackVersion = "";
-async function refreshFeedback() {
-  const res = await fetch("/api/feedback");
+const requestFeedback = () => fetch("/api/feedback");
+async function refreshFeedback(request = requestFeedback()) {
+  const res = await request;
   if (!res.ok) throw new Error("Unable to read pose reviews");
   const data = await res.json();
   const version = JSON.stringify(data);
@@ -166,7 +167,8 @@ let hiddenFaces = new Set();
 const tagFilters = setupTagFilters({ mount: $("tag-filters"), onChange: () => applyFilters() });
 const practice = setupPractice({
   $, getMatches: () => matches, openViewer: (i) => openViewer(i),
-  rebuild: () => { shown = PAGE_SIZE; buildPool(); update(true); }, bandOf: (r) => confidenceBand(r),
+  // lastSignature: the same drawings may now carry different marks (e.g. after "Forget").
+  rebuild: () => { shown = PAGE_SIZE; lastSignature = ""; buildPool(); update(true); }, bandOf: (r) => confidenceBand(r),
 });
 // Dev: hover + S/K labels a reference for the twitter-likes-sorter quality filter (filter-labels.js).
 const filterLabels = setupFilterLabels({
@@ -179,6 +181,9 @@ let matches = [];
 let shown = PAGE_SIZE;
 
 async function loadRefs() {
+  // Both requests go out together; the reviews are applied after the references, as before.
+  const feedback = requestFeedback();
+  feedback.catch(() => {}); // reported by refreshFeedback below
   try {
     const res = await fetch("/api/refs");
     const data = await res.json();
@@ -186,7 +191,7 @@ async function loadRefs() {
     refs = data.refs;
     hiddenFaces = new Set(data.hidden);
     tagFilters.setAvailable(refs.some((r) => r.tags != null));
-    await refreshFeedback();
+    await refreshFeedback(feedback);
     $("quality-run").disabled = false;
     $("status").textContent = `${refs.length.toLocaleString()} references`;
     if (!refs.length) showEmptyLibrary(data.source);
@@ -286,13 +291,10 @@ function buildPool() {
     if (hiddenFaces.has(r.key) !== $("hiddenOnly").checked ||
         !accepts(settings.confidence, confidenceBand(r)) || !accepts(settings.detail, r.detail) ||
         (r.metrics?.[0] ?? 0) < Number(settings.minPixels)) continue;
-    pool.push({ ...r, mirrored: false, R: anglesToR(r) });
-    if (settings.mirror) {
-      // A horizontal flip negates yaw and roll; pitch is unchanged.
-      const m = { ...r, yaw: wrap(-r.yaw), roll: wrap(-r.roll), mirrored: true };
-      m.R = anglesToR(m);
-      pool.push(m);
-    }
+    // R (the rotation matrix) is filled in on first use: most of the pool never needs one.
+    pool.push({ ...r, mirrored: false });
+    // A horizontal flip negates yaw and roll; pitch is unchanged.
+    if (settings.mirror) pool.push({ ...r, yaw: wrap(-r.yaw), roll: wrap(-r.roll), mirrored: true });
   }
   drawCoverage();
 }
@@ -314,7 +316,7 @@ function computeMatches() {
       if (!settings.ignoreRoll && Math.abs(wrap(r.roll - p.roll)) > t.roll) continue;
     }
     if (query && !`${r.artist} ${r.characters} ${r.copyrights ?? ""}`.toLowerCase().includes(query)) continue;
-    const R = settings.ignoreRoll ? anglesToR({ yaw: r.yaw, pitch: r.pitch, roll: p.roll }) : r.R;
+    const R = settings.ignoreRoll ? anglesToR({ yaw: r.yaw, pitch: r.pitch, roll: p.roll }) : (r.R ??= anglesToR(r));
     const dist = geodesicDeg(target, R);
     const prev = best.get(r.key);
     if (!prev || dist < prev.dist) best.set(r.key, { r, dist });
@@ -390,12 +392,13 @@ function renderGrid() {
       ? `<div class="empty"><h3>No drawings match</h3>
         <p>Try to ${tips.join(", or ")}. In the chart, bigger heads mark angles with more drawings: click one to jump there.</p></div>`
       : "";
+    cards.clear();
     lastSignature = "(empty)";
     return;
   }
 
   const visible = matches.slice(0, shown);
-  const signature = visible.map((m) => `${m.r.key}${m.r.mirrored ? "m" : ""}`).join(",");
+  const signature = visible.map((m) => cardId(m.r)).join(",");
   if (signature === lastSignature) {
     // Same cards: just refresh the distance badges.
     [...$("grid").children].forEach((card, i) => {
@@ -403,35 +406,72 @@ function renderGrid() {
     });
   } else {
     lastSignature = signature;
-    $("grid").innerHTML = visible.map((m, i) => cardHtml(m, i)).join("");
+    renderCards(visible);
   }
+}
+
+// Cards are kept from one render to the next. A drawing that is still shown keeps its element
+// (moved to its new place and renumbered), so its thumbnail is not fetched and decoded again;
+// "Show more" only adds the new cards. A card is rebuilt when anything else about it changed.
+const cards = new Map(); // cardId -> { node, html }
+const cardId = (r) => `${r.key}${r.mirrored ? "m" : ""}`;
+const cardMaker = document.createElement("template");
+
+function renderCards(visible) {
+  const grid = $("grid");
+  const html = visible.map((m) => cardHtml(m.r));
+  const ids = visible.map((m) => cardId(m.r));
+  const nodes = ids.map((id, i) => (cards.get(id)?.html === html[i] ? cards.get(id).node : null));
+  // Parse all the new cards in one go.
+  const fresh = nodes.flatMap((node, i) => (node ? [] : [i]));
+  cardMaker.innerHTML = fresh.map((i) => html[i]).join("");
+  [...cardMaker.content.children].forEach((node, k) => { nodes[fresh[k]] = node; });
+
+  // Take out what is no longer shown, then put the rest in order, moving only what is out of place.
+  const kept = new Set(nodes);
+  for (const el of [...grid.children]) if (!kept.has(el)) el.remove();
+  cards.clear();
+  let at = grid.firstElementChild;
+  nodes.forEach((node, i) => {
+    placeCard(node, visible[i], i);
+    cards.set(ids[i], { node, html: html[i] });
+    if (node === at) at = at.nextElementSibling;
+    else grid.insertBefore(node, at);
+  });
 }
 
 const CHECK_SVG = `<svg class="reviewed" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9.2 10 3"/></svg>`;
 
-function cardHtml({ r, dist }, i) {
+// Everything about a card that does not depend on its place in the grid; placeCard adds the rest.
+function cardHtml(r) {
   const band = confidenceBand(r);
-  const artist = r.artist || "unknown artist";
-  const label = `Figure ${i + 1}: yaw ${signed(r.yaw)}, pitch ${signed(r.pitch)}, roll ${signed(r.roll)}, ` +
-    `${Math.round(dist)}° from your angle, ${band} confidence, by ${artist}${r.mirrored ? ", mirrored" : ""}`;
-  return `<button class="card${practice.cardClass(r)}${filterLabels.cardClass(r)}" data-index="${i}" aria-label="${escapeHtml(label)}">
+  return `<button class="card${practice.cardClass(r)}${filterLabels.cardClass(r)}">
     <div class="thumb">
-      <img loading="lazy" src="${thumbUrl(r)}" class="${r.mirrored ? "mirrored" : ""}" alt="">
+      <img loading="lazy" decoding="async" src="${thumbUrl(r)}" class="${r.mirrored ? "mirrored" : ""}" alt="">
       ${r.mirrored ? '<span class="mark mirror">Mirrored</span>' : ""}
       ${r.profile_points ? `<span class="mark profile">${r.profile_points} landmarks</span>` : ""}
       ${practice.cardMarks(r)}
       ${filterLabels.cardMark(r)}
     </div>
     <div class="cap">
-      <span class="fig">Fig. ${i + 1}</span>
+      <span class="fig"></span>
       <span class="ang">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</span>
       <span class="sw sw-${band}" title="${band} confidence · ${r.confidence}/100"></span>
     </div>
-    <div class="byline">${edits[r.key] ? CHECK_SVG : ""}<span class="artist" title="${escapeHtml(r.characters)}">${escapeHtml(artist)}</span>
-      <span class="px"><span class="dist" title="Degrees from your angle">Δ ${dist.toFixed(0)}°</span>${r.metrics ? " · " + r.metrics[0] + " px" : ""}</span></div>
+    <div class="byline">${edits[r.key] ? CHECK_SVG : ""}<span class="artist" title="${escapeHtml(r.characters)}">${escapeHtml(r.artist || "unknown artist")}</span>
+      <span class="px"><span class="dist" title="Degrees from your angle"></span>${r.metrics ? " · " + r.metrics[0] + " px" : ""}</span></div>
     ${humanConfidence[r.key] ? `<div class="personal">My angle confidence · ${Number(humanConfidence[r.key])}/10</div>` : ""}
     ${ratings[r.key] ? `<div class="personal">My rating · ${escapeHtml(ratings[r.key])}</div>` : ""}
   </button>`;
+}
+
+// The figure number, distance and spoken label: what changes when a card moves.
+function placeCard(card, { r, dist }, i) {
+  card.dataset.index = i;
+  card.setAttribute("aria-label", `Figure ${i + 1}: yaw ${signed(r.yaw)}, pitch ${signed(r.pitch)}, roll ${signed(r.roll)}, ` +
+    `${Math.round(dist)}° from your angle, ${confidenceBand(r)} confidence, by ${r.artist || "unknown artist"}${r.mirrored ? ", mirrored" : ""}`);
+  card.querySelector(".fig").textContent = `Fig. ${i + 1}`;
+  card.querySelector(".dist").textContent = `Δ ${dist.toFixed(0)}°`;
 }
 
 function escapeHtml(s) {
@@ -457,6 +497,7 @@ $("shuffle").onclick = () => {
 // ---------------------------------------------------------------------------
 
 let viewerIndex = -1;
+let viewerStep = 1; // which way you last stepped: the drawing after this one is fetched ahead
 let run = null, imageReady = false, ratingsChanged = false;
 const quality = qualityControls((key, value) => {
   if (value) ratings[key] = value; else delete ratings[key];
@@ -502,6 +543,7 @@ $("viewer").addEventListener("close", () => {
 function openViewer(i) {
   const m = (run ?? matches)[i];
   if (!m) return;
+  viewerStep = $("viewer").open && i < viewerIndex ? -1 : 1;
   viewerIndex = i;
   const { r, dist } = m;
   imageReady = false;
@@ -540,7 +582,10 @@ function openViewer(i) {
   $("viewer-link").href = r.url || `https://danbooru.donmai.us/posts/${r.id}`;
   if (run) $("viewer-angles").textContent = "Rate this face as a drawing reference";
   if (!$("viewer").open) $("viewer").showModal();
-  if (!run) practice.opened(r, i);
+  if (!run) {
+    practice.opened(r, i);
+    cards.delete(cardId(r)); // practice marks the card as opened itself: rebuild it on the next render
+  }
 }
 
 // Zoom & pan: the image sits in #viewer-canvas at natural size, positioned with
@@ -628,14 +673,24 @@ function setStraighten(on) {
 $("turn-straight").onclick = () => setStraighten(!settings.straighten);
 $("straighten").addEventListener("change", (e) => setStraighten(e.target.checked));
 
+const imageUrl = (r) => `/image/${r.id}`;
+// While one drawing is on screen, the next one in the direction you are stepping is fetched,
+// so arrow keys and timed practice don't wait for the network.
+const ahead = new Image();
+function fetchAhead() {
+  const next = (run ?? matches)[viewerIndex + viewerStep];
+  if (next && $("viewer").open) ahead.src = imageUrl(next.r);
+}
+
 function showImage(r) {
-  const url = `/image/${r.id}`;
+  const url = imageUrl(r);
   const layout = () => {
     orientViewer(r, 0);
     canvasEl.style.visibility = "visible";
     imageReady = true;
     quality.show(r.key, ratings[r.key], !!run);
     imgEl.onerror = null;
+    fetchAhead();
   };
   imgEl.className = r.mirrored ? "mirrored" : "";
   canvasEl.style.visibility = "hidden";
@@ -774,7 +829,7 @@ function setPose(p) {
   };
   shown = PAGE_SIZE;
   saveSettings();
-  if (head) setHeadPose(head, settings.pose);
+  if (head) { setHeadPose(head, settings.pose); drawHead(); }
   update();
 }
 
@@ -934,18 +989,20 @@ function fillPattern(ctx, kind, ink) {
   return ctx.createPattern(t, "repeat");
 }
 
-function drawCoverage() {
-  const dpr = window.devicePixelRatio || 1;
-  const W = coverage.clientWidth, H = coverage.clientHeight;
-  if (!W) return;
-  coverage.width = Math.round(W * dpr);
-  coverage.height = Math.round(H * dpr);
-  const ctx = coverage.getContext("2d");
+// The heads, axes and labels change only with the pool, the chart's size or the theme, so they
+// are painted once onto a spare canvas. Each redraw (every pointer move while you drag the head)
+// copies that and adds your angle on top.
+let coverageLayer = null; // { key, pool, canvas, spot, rMax }
+
+function paintCoverageLayer(W, H, dpr) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
 
   const ink = token("--ink"), ink2 = token("--ink-2"), ink3 = token("--ink-3");
-  const paper = token("--paper"), spot = token("--spot");
+  const paper = token("--paper");
   const fills = { high: ink, medium: fillPattern(ctx, "medium", ink), low: fillPattern(ctx, "low", ink) };
   const cw = W / COLS, ch = H / ROWS;
   const rMax = Math.min(cw, ch) * 0.48, rMin = rMax * 0.28;
@@ -999,6 +1056,25 @@ function drawCoverage() {
   ctx.fillText("−180°", 4, H - 4);
   ctx.fillText("+180°", W - 30, H - 4);
   ctx.fillText("up", W / 2 + 4, 11);
+  return { canvas, spot: token("--spot"), rMax };
+}
+
+function drawCoverage() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = coverage.clientWidth, H = coverage.clientHeight;
+  if (!W) return;
+  const key = `${W}x${H}@${dpr}/${document.documentElement.dataset.theme}`;
+  if (coverageLayer?.key !== key || coverageLayer.pool !== pool) {
+    coverageLayer = { key, pool, ...paintCoverageLayer(W, H, dpr) };
+    coverage.width = coverageLayer.canvas.width;   // also clears the chart
+    coverage.height = coverageLayer.canvas.height;
+  }
+  const { spot, rMax } = coverageLayer;
+  const ctx = coverage.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, coverage.width, coverage.height);
+  ctx.drawImage(coverageLayer.canvas, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // Your angle: the acceptable range as a dashed box (drawn across the yaw seam) and a ring.
   const p = settings.pose, t = settings.tol;
@@ -1074,6 +1150,18 @@ function rebuildHead() {
   camera.position.set(0, 0, con.viewDistance);
   camera.lookAt(0, 0, 0);
   setHeadPose(head, settings.pose);
+  drawHead();
+  headMeshReady.then(drawHead); // the sculpted head replaces the plain one when it has loaded
+}
+
+// The head is drawn when something about it changed (angle, model, theme, size) instead of on
+// every frame, so a page that is only being looked at or scrolled leaves the GPU alone.
+let headFrame = 0;
+function drawHead() {
+  headFrame ||= requestAnimationFrame(() => {
+    headFrame = 0;
+    renderer.render(scene, camera);
+  });
 }
 
 $("style").addEventListener("change", (e) => { settings.style = e.target.value; saveSettings(); rebuildHead(); });
@@ -1112,10 +1200,11 @@ function resize3D() {
   renderer.setSize(w, h, false); // false: leave the CSS size to the stylesheet
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.render(scene, camera); // resizing clears the canvas: redraw before the next paint
 }
 new ResizeObserver(resize3D).observe(view);
-
-renderer.setAnimationLoop(() => renderer.render(scene, camera));
+renderer.domElement.addEventListener("webglcontextrestored", drawHead);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) drawHead(); });
 
 // ---------------------------------------------------------------------------
 
@@ -1123,4 +1212,4 @@ rebuildHead();
 resize3D();
 syncControls();
 loadRefs();
-document.fonts?.ready.then(drawCoverage); // chart labels use the bundled face
+document.fonts?.ready.then(() => { coverageLayer = null; drawCoverage(); }); // chart labels use the bundled face

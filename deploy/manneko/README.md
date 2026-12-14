@@ -19,7 +19,8 @@ pose results, `C:\twitter-likes\web`, `r2.env`). Publish from this PC:
 `deploy.ps1` stops at the first failing step, so a failed build never reaches the live site.
 Its steps:
 
-1. `build.py` rebuilds `dist/manneko`: page, scripts, data, and any face crops whose box changed.
+1. `build.py` rebuilds `dist/manneko`: page, data, the scripts bundled into one minified file
+   (`npx esbuild`, fetched on first use like wrangler), and any face crops whose box changed.
 2. `upload_r2.py` uploads only new or changed images.
 3. `npx wrangler deploy` publishes the page and data.
 4. It fetches the live page and data and prints how many references are live.
@@ -41,8 +42,14 @@ Run all commands from the repo root (`C:\Users\ceejc\head-angle-ref`).
   `aspects.js` and `index.html` (see `PATCHES` in `build.py`). If a change in `web/` moves one
   of those lines, the build stops with "patch for ... no longer matches web/...". Update that patch to match
   the new code.
-- **Caching.** The page and data refresh within 5 minutes. Images and face crops are cached for
-  up to a week, so a changed crop can take that long to show for returning visitors.
+- **Caching.** The page refreshes within 5 minutes. Everything it loads (script, styles, data,
+  fonts, head model) has `?v=<hash of the file>` in its address and is kept by browsers for good:
+  a new deploy changes the addresses of the files that changed, and returning visitors download
+  only those. Images and face crops are cached for up to a week, so a changed crop can take that
+  long to show for returning visitors.
+- **Face crops are WebP** (`thumb/<key>.webp`, quality 88: measured no worse than the JPEGs they
+  replaced, at two thirds of the size). The `.jpg` crops uploaded before 2026-12-14 are no longer
+  used; they can be deleted from the R2 bucket and from `dist/manneko/bucket/thumb`.
 - **Removed references** disappear from the site, but their image files stay in R2. They're
   unreachable from the page; delete them in the R2 dashboard if one must be gone.
 - **Credentials:** `r2.env` (gitignored) holds the R2 token. `npx wrangler login` stores
