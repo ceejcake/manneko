@@ -48,6 +48,14 @@ kind of art. The user wants this higher-quality material kept as its own track:
 - The branch silently replacing the base model for the HQ library when it is not better on held-out
   HQ labels.
 
+## Where it runs (builder's call, recorded here)
+
+The HQ track runs in the `C:\Users\ceejc\manneko` clone, which already has the pixiv images. What
+training needs is only in the older `head-angle-ref` copy, so copy into the clone (all gitignored,
+~2.5 GB; 401 GB free): `models/pose_net/pose_net.pt`, `models/wd-convnext-tagger-v3/`, and
+`data/crops/synth*_*.npz`. Use `head-angle-ref\.venv-gpu` for GPU steps, as already done for poses.
+`labels_hq/` is committed from the clone.
+
 ## Constraints (from the code as it is)
 
 - The app serves one library per run (`--data`, default `data/`); keys are `<numeric id>_<face>` and
@@ -118,14 +126,26 @@ Subcommands (all resumable, safe to rerun):
 Run `python -m manneko.app --data data_hq --labels labels_hq --net pose_net_hq` (new launcher
 `launchers/8 - review hq faces.bat`). The existing "uncertain" mode (confidence < 60, lowest first)
 is the unsure queue; "clear" and "hard" also work. `--net` picks the checkpoint for live estimates and
-falls back to `pose_net` until a branch has been promoted. `selection.csv` carries the pixiv user /
-osu! mapper as `artist` so the queue's artist balancing works.
+falls back to `pose_net` until a branch has been promoted. The "uncertain" queue orders by confidence
+only (no artist balancing; unchanged in v1). `selection.csv` carries the pixiv user as `artist` (used by
+"hard" mode); osu! images leave it blank, since the mapper usually did not draw the background.
+
+### Near-duplicates (builder's call, recorded here)
+
+Every HQ image gets a 64-bit perceptual hash (dHash) at import, stored in `sources.csv`. Import
+skips an image whose hash is within Hamming distance 6 of one already in `data_hq` (popular osu!
+songs reuse the same official art at different sizes; pixiv variants), so the queue never shows the
+same picture twice.
 
 ### Held-out split
 
-A label belongs to the held-out set if `int(sha1(image bytes)[:8], 16) % 5 == 0` (one fifth), using
-the `sha1` already stored on each label. Same rule every round, so held-out labels never enter
-training. `random`-mode HQ labels are always held out as well (matching the Danbooru rule).
+Group, not image: a label's split is decided once and recorded in `labels_hq/split.json`, keyed by
+the label's image dHash. A new label whose image is within Hamming distance 8 of an already-assigned
+image inherits that image's split; otherwise it is held out when `int(sha1[:8], 16) % 5 == 0` (one
+fifth, using the `sha1` already stored on each label). Because assignments are append-only and never
+recomputed, the split stays fixed across rounds and near-duplicates can never sit on both sides.
+Training also blocks any HQ image within distance 8 of a held-out label image. `random`-mode HQ labels
+are always held out as well (matching the Danbooru rule).
 
 ### Training the branch
 
@@ -144,21 +164,42 @@ training. `random`-mode HQ labels are always held out as well (matching the Danb
 
 ### Promotion
 
-After training, evaluate base (`pose_net.pt`, or the last promoted branch) and the new branch on:
+Training writes the candidate to `models/pose_net/pose_net_hq_candidate.pt` (train saves at every
+evaluation, so it must not write over the promoted model). Then evaluate the current HQ model
+(`pose_net.pt`, or the last promoted `pose_net_hq.pt`) and the candidate, network output only (not the
+fused angle), on:
 
 1. HQ held-out labels (mean rotation error, share over 30 degrees);
-2. Danbooru random labels (`labels/`, information only);
-3. held-out renders (information only).
+2. Danbooru random labels (`labels/`, information only).
 
-Promote (copy to `pose_net_hq.pt`, record in `split.json`) only if the branch's mean error on HQ
-held-out labels is lower than the current HQ model's. With fewer than 20 held-out labels, train and
-report but do not promote. After promotion, `predict` + `fuse_pose` on `data_hq`, so the next unsure
+The named held-out render models in `pose_net.py` (`AvatarSample_C`, `Sendagaya_Shino`) do not exist
+among the local render crops, so there is no render metric; the branch trains on all local renders,
+as the base model did. `--pseudo-axes` and other base settings are read from the args saved in the
+base checkpoint.
+
+3. HQ random labels (the neutral set below; never trained on).
+
+Promote (copy the candidate to `pose_net_hq.pt`, record scores in `split.json`) only if both hold:
+
+- its mean error on HQ held-out (unsure-queue) labels is lower than the current HQ model's, and
+- its mean error on HQ random labels is not worse than the current HQ model's by more than 1 degree.
+
+With fewer than 20 held-out unsure labels or fewer than 30 random labels, train and report but do not
+promote.
+
+### Neutral test set (decided by the user)
+
+The user labels about 50 HQ faces from the existing "random" queue mode on the HQ library (fixed
+shuffle, so the set is the same every time). These are always held out. Because unsure-queue labels
+are chosen by the current model's own uncertainty, they can flatter a branch that only fixes hard
+cases; the random set checks the branch on typical HQ faces. Collect it before the first round. After promotion, `predict` + `fuse_pose` on `data_hq`, so the next unsure
 queue reflects the new model.
 
 ### Bootstrapping
 
-Round 0 = no branch: the HQ library is measured with `pose_net.pt`. The user reviews the unsure
-queue; a first round is worth running at about 100 labels (about 20 held out). Rounds repeat as labels
+Round 0 = no branch: the HQ library is measured with `pose_net.pt`. The user labels ~50 random HQ
+faces, then reviews the unsure queue; a first round is worth running at about 100 unsure labels
+(about 20 held out). Rounds repeat as labels
 accumulate.
 
 ## Left to the builder

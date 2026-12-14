@@ -45,4 +45,8 @@ deploy/manneko/r2.env
 # Filtered Twitter likes and their poses (pose-net quality A/B, 2026-12-12): not ours to publish
 data/images_twitter/
 data/pose_twitter/
+# pixiv ranking test (manneko/pipeline/pixiv_ranking.py): local only, never published
+data/pixiv/
+data/images_pixiv/
+data/pose_pixiv/
 .wrangler/
