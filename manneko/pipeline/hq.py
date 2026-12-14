@@ -392,13 +392,13 @@ def default_net():
                              / "pose_net_hq.pt").exists() else "pose_net"
 
 
-def _run_step(name, args):
+def _run_step(name, args, tag="measure"):
     import subprocess
     import sys
-    print(f"== measure: {name}", flush=True)
+    print(f"== {tag}: {name}", flush=True)
     r = subprocess.run([sys.executable, *map(str, args)], cwd=str(ROOT))
     if r.returncode:
-        raise SystemExit(f"measure: step '{name}' failed (exit {r.returncode})")
+        raise SystemExit(f"{tag}: step '{name}' failed (exit {r.returncode})")
 
 
 def _select(data, pose):
@@ -432,6 +432,256 @@ def measure(data, net):
     _run_step("fuse_pose", ["-m", "manneko.pose.fuse_pose", "--data", data])
 
 
+# ---------------------------------------------------------------------------
+# Round: fine-tune the branch on the HQ labels, promote it past a held-out gate
+# ---------------------------------------------------------------------------
+
+MIN_UNSURE = 20
+MIN_RANDOM = 30
+RANDOM_SLACK = 1.0     # degrees the candidate may lose on the random set
+CANDIDATE = "pose_net_hq_candidate"
+PROMOTED = "pose_net_hq"
+
+
+def gate(cur, cand, n_unsure, n_random):
+    """Promote the candidate? cur/cand = {"unsure": mean deg, "random": mean deg}."""
+    short = []
+    if n_unsure < MIN_UNSURE:
+        short.append(f"{n_unsure} held-out unsure labels (need {MIN_UNSURE})")
+    if n_random < MIN_RANDOM:
+        short.append(f"{n_random} random labels (need {MIN_RANDOM})")
+    if short:
+        return False, "too few labels to promote: " + ", ".join(short)
+    worse = cand["random"] - cur["random"]
+    if round(worse, 6) > RANDOM_SLACK:
+        return False, f"random set worse by {worse:.1f} deg"
+    if not cand["unsure"] < cur["unsure"]:
+        return False, (f"unsure set not better ({cand['unsure']:.1f} vs "
+                       f"{cur['unsure']:.1f} deg)")
+    return True, (f"unsure {cur['unsure']:.1f} -> {cand['unsure']:.1f} deg, "
+                  f"random {cur['random']:.1f} -> {cand['random']:.1f} deg")
+
+
+def read_labels(labels):
+    path = Path(labels) / "labels.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
+def label_hashes(rows, labels, assigned):
+    """dHash of each label image not yet in the split (the image the app saved, relative
+    to the labels folder). Labels whose image is missing or unreadable are left out, so
+    they get no split entry and are used nowhere."""
+    hashes, missing = {}, set()
+    for r in rows:
+        sha = r.get("sha1")
+        if not sha or sha in assigned or sha in hashes or sha in missing:
+            continue
+        img = read_image(Path(labels) / r["image"]) if r.get("image") else None
+        if img is None:
+            missing.add(sha)
+            continue
+        hashes[sha] = dhash(img)
+    if missing:
+        print(f"round: {len(missing)} label image(s) missing or unreadable in {labels}: "
+              "left out", flush=True)
+    return hashes
+
+
+def _label_sets(rows, split, data):
+    """train / heldout / random label rows (latest per key) that have a split entry."""
+    from manneko.pose import pose_net as pn
+    assigned = split.get("assigned", {})
+    return {which: [r for r in pn.human_rows(rows, split, Path(data) / "images", which)
+                    if r.get("sha1") in assigned]
+            for which in ("train", "heldout", "random")}
+
+
+def label_crops(rows, picked, data):
+    """Crops of the picked rows from <data>/crops/labels.npy (one crop per labels.jsonl
+    row), and the rows kept. Rows saved after the crops were cut, and blank crops (image
+    missing when cut), are skipped."""
+    path, index_path = Path(data) / "crops/labels.npy", Path(data) / "crops/labels_index.json"
+    if not picked:
+        return None, []
+    if not path.exists() or not index_path.exists():
+        print(f"round: no label crops in {path.parent}: {len(picked)} labels not scored", flush=True)
+        return None, []
+    crops = np.load(path, mmap_mode="r")
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    pos = {id(r): i for i, r in enumerate(rows)}
+    keep, kept = [], []
+    for r in picked:
+        i = pos[id(r)]
+        if i < len(crops) and i < len(index) and index[i] == r.get("sha1") and crops[i].any():
+            keep.append(i)
+            kept.append(r)
+    if len(kept) < len(picked):
+        print(f"round: {len(picked) - len(kept)} labels without a crop (not yet cut, or "
+              "image missing) left out of scoring", flush=True)
+    return (np.ascontiguousarray(crops[keep]) if keep else None), kept
+
+
+def _danbooru_random():
+    """Crops and items of the Danbooru random-queue labels (information only), or None."""
+    from manneko.pose import pose_net as pn
+    if not (ROOT / "data/crops/labels.npy").exists():
+        print("round: data/crops/labels.npy missing: Danbooru random labels not scored "
+              "(run pose_data labels)", flush=True)
+        return None
+    old = pn.DATA, pn.LABELS
+    pn.DATA, pn.LABELS = ROOT / "data", ROOT / "labels"
+    try:
+        crops, items = pn.load_human()
+    finally:
+        pn.DATA, pn.LABELS = old
+    sel = [i for i, it in enumerate(items) if it["mode"] == "random"]
+    if not sel:
+        print("round: no Danbooru random labels to score", flush=True)
+        return None
+    return crops[sel], [items[i] for i in sel]
+
+
+def _errors(pn, model, device, title, crops, items):
+    """Per-item network rotation errors in degrees (report() prints the summary)."""
+    if not items:
+        return None
+    rots, _ = pn.predict(model, crops, device)
+    return pn.report(title, pn.matrix_to_angles_np(rots), items)
+
+
+def score_models(names, data, labels, split, device=None):
+    """Mean network (not fused) rotation error, degrees, of each model on the HQ held-out
+    unsure labels and HQ random labels; the numbers scored; Danbooru random-queue means
+    (information only, None without crops)."""
+    import torch
+    from manneko.pose import pose_net as pn
+    rows = read_labels(labels)
+    sets = _label_sets(rows, split, data)
+    picked = {}
+    for which, key in (("heldout", "unsure"), ("random", "random")):
+        crops, kept = label_crops(rows, sets[which], data)
+        picked[key] = (crops, [{"truth": [r["label"][a] for a in pn.AXES]} for r in kept])
+    dan = _danbooru_random()
+    device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    scores, dan_scores = {}, ({} if dan is not None else None)
+    for name in names:
+        print(f"{name}:", flush=True)
+        model = pn.load_model(name, device)
+        scores[name] = {}
+        for key, (crops, items) in picked.items():
+            geo = _errors(pn, model, device, f"HQ {key}", crops, items)
+            scores[name][key] = None if geo is None else float(geo.mean())
+        if dan is not None:
+            dan_scores[name] = float(_errors(pn, model, device, "Danbooru random", *dan).mean())
+        del model
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+    n = {"heldout": len(picked["unsure"][1]), "random": len(picked["random"][1])}
+    if dan is not None:
+        dan_scores["n"] = len(dan[1])
+    return scores, n, dan_scores
+
+
+def base_checkpoint():
+    """(name, path) of the model a round starts from: the promoted branch, else pose_net."""
+    from manneko.pose import pose_net as pn
+    hq = pn.OUT / f"{PROMOTED}.pt"
+    return (PROMOTED, hq) if hq.exists() else ("pose_net", pn.OUT / "pose_net.pt")
+
+
+def base_pseudo_axes(path):
+    import torch
+    args = torch.load(path, map_location="cpu", weights_only=False).get("args") or {}
+    if not isinstance(args, dict):
+        args = vars(args)
+    return args.get("pseudo_axes") or "yr"
+
+
+def _fmt(v):
+    return "-" if v is None else f"{v:5.1f}"
+
+
+def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
+    """One round: split new labels, cut crops, train a candidate from the current HQ
+    model, score both, promote past the gate. Returns the round entry, or None when
+    nothing was trained."""
+    import datetime
+    from manneko.pose import pose_net as pn
+    data, labels = Path(data).resolve(), Path(labels).resolve()
+    split_path = labels / "split.json"
+    split = load_split(split_path)
+    rows = read_labels(labels)
+    before = len(split.get("assigned", {}))
+    assign_splits(rows, label_hashes(rows, labels, split.get("assigned", {})), split)
+    if len(split["assigned"]) != before:
+        save_split(split_path, split)
+    counts = {k: len(v) for k, v in _label_sets(rows, split, data).items()}
+    print(f"round: labels train {counts['train']}, held-out unsure {counts['heldout']}, "
+          f"random {counts['random']}", flush=True)
+    missing = []
+    if not counts["train"]:
+        missing.append("no train-split labels to learn from")
+    if counts["heldout"] < MIN_UNSURE:
+        missing.append(f"{MIN_UNSURE - counts['heldout']} more held-out unsure labels "
+                       f"(need {MIN_UNSURE})")
+    if counts["random"] < MIN_RANDOM:
+        missing.append(f"{MIN_RANDOM - counts['random']} more random labels "
+                       f"(need {MIN_RANDOM})")
+    if missing:
+        print("round: " + "; ".join(missing), flush=True)
+        if not force_train:
+            print("round: nothing trained (--force-train trains and reports anyway)", flush=True)
+            return None
+    _run_step("pose_data labels", ["-m", "manneko.pose.pose_data", "labels",
+                                   "--data", data, "--labels", labels], tag="round")
+    base, base_path = base_checkpoint()
+    if not base_path.exists():
+        raise SystemExit(f"round: base checkpoint {base_path} missing")
+    axes = base_pseudo_axes(base_path)
+    print(f"round: base {base}, --pseudo-axes {axes}", flush=True)
+    _run_step("train candidate", [
+        "-m", "manneko.pose.pose_net", "train", "--data", data, "--labels", labels,
+        "--split", split_path, "--init", base_path, "--name", CANDIDATE,
+        "--steps", steps, "--pseudo-axes", axes], tag="round")
+    cand_path = pn.OUT / f"{CANDIDATE}.pt"
+    if not cand_path.exists():
+        raise SystemExit(f"round: training left no {cand_path}")
+    scores, n, dan = score_models([base, CANDIDATE], data, labels, split)
+    cur, cand = scores[base], scores[CANDIDATE]
+    promoted, reason = gate(cur, cand, n["heldout"], n["random"])
+    print(f"\nround: network rotation error, mean deg   {base:>14s}  candidate")
+    print(f"  HQ held-out unsure (n={n['heldout']:3d})            {_fmt(cur['unsure']):>14s}  "
+          f"{_fmt(cand['unsure'])}")
+    print(f"  HQ random          (n={n['random']:3d})            {_fmt(cur['random']):>14s}  "
+          f"{_fmt(cand['random'])}")
+    if dan is not None:
+        print(f"  Danbooru random    (n={dan['n']:3d}, info)      {_fmt(dan[base]):>14s}  "
+              f"{_fmt(dan[CANDIDATE])}")
+    print(f"round: {'PROMOTED' if promoted else 'not promoted'}: {reason}", flush=True)
+    entry = {"date": datetime.date.today().isoformat(),
+             "counts": {"train": counts["train"], "heldout": n["heldout"], "random": n["random"]},
+             "scores": {"current": cur, "candidate": cand,
+                        "danbooru_random": None if dan is None else {
+                            "current": dan[base], "candidate": dan[CANDIDATE], "n": dan["n"]}},
+             "base": base, "promoted": promoted, "reason": reason}
+    if promoted:
+        dest = pn.OUT / f"{PROMOTED}.pt"
+        tmp = pn.OUT / f"{PROMOTED}.pt.tmp"
+        shutil.copy2(cand_path, tmp)
+        os.replace(tmp, dest)
+        print(f"round: {cand_path.name} -> {dest}", flush=True)
+    split.setdefault("rounds", []).append(entry)
+    save_split(split_path, split)
+    if promoted:
+        _run_step("pose_net predict", ["-m", "manneko.pose.pose_net", "predict",
+                                       "--data", data, "--name", PROMOTED], tag="round")
+        _run_step("fuse_pose", ["-m", "manneko.pose.fuse_pose", "--data", data], tag="round")
+    return entry
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="High-quality library tools")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -449,6 +699,14 @@ def main(argv=None):
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--net", default=None)
     p.set_defaults(fn=lambda a: measure(a.data, a.net or default_net()))
+    p = sub.add_parser("round", help="fine-tune the branch on the HQ labels, promote it "
+                                     "only if it beats the current HQ model on held-out labels")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--labels", type=Path, default=HQ_LABELS)
+    p.add_argument("--steps", type=int, default=2000)
+    p.add_argument("--force-train", action="store_true",
+                   help="train and report even with too few labels to promote")
+    p.set_defaults(fn=lambda a: run_round(a.data, a.labels, a.steps, a.force_train))
     args = ap.parse_args(argv)
     args.fn(args)
 

@@ -533,5 +533,211 @@ class PoseDataLabelsIndexTest(unittest.TestCase):
             self.assertEqual(np.load(data / "crops/labels.npy").shape[0], 2)
 
 
+class GateTest(unittest.TestCase):
+    def test_gate_promotes(self):
+        from manneko.pipeline.hq import gate
+        ok, why = gate({"unsure": 20, "random": 10}, {"unsure": 15, "random": 10.9}, 25, 40)
+        self.assertTrue(ok)
+        self.assertIsInstance(why, str)
+
+    def test_gate_random_worse(self):
+        from manneko.pipeline.hq import gate
+        got = gate({"unsure": 20, "random": 10}, {"unsure": 15, "random": 11.2}, 25, 40)
+        self.assertEqual(got, (False, "random set worse by 1.2 deg"))
+
+    def test_gate_unsure_not_better(self):
+        from manneko.pipeline.hq import gate
+        ok, why = gate({"unsure": 20, "random": 10}, {"unsure": 20, "random": 9}, 25, 40)
+        self.assertFalse(ok)
+        self.assertIn("unsure", why)
+
+    def test_gate_minimum_counts(self):
+        from manneko.pipeline.hq import gate
+        cur, cand = {"unsure": 20, "random": 10}, {"unsure": 15, "random": 10.9}
+        ok, why = gate(cur, cand, 19, 40)
+        self.assertFalse(ok)
+        self.assertIn("19", why)
+        ok, why = gate(cur, cand, 25, 29)
+        self.assertFalse(ok)
+        self.assertIn("29", why)
+
+
+def write_labels(labels, rows):
+    labels.mkdir(parents=True, exist_ok=True)
+    (labels / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
+                                         encoding="utf-8")
+
+
+class RoundTest(unittest.TestCase):
+    def setUp(self):
+        from manneko.pipeline import hq
+        from manneko.pose import pose_net
+        self.hq, self.pn = hq, pose_net
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.data, self.labels = self.root / "data_hq", self.root / "labels_hq"
+        (self.data / "images").mkdir(parents=True)
+        self.models = self.root / "models"
+        self.models.mkdir()
+        p = mock.patch.object(pose_net, "OUT", self.models)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _round(self, **kw):
+        out = io.StringIO()
+        with mock.patch.object(self.hq, "_run_step") as step, \
+                mock.patch("subprocess.run") as run, contextlib.redirect_stdout(out):
+            entry = self.hq.run_round(self.data, self.labels, steps=5, **kw)
+        return entry, step, run, out.getvalue()
+
+    def test_round_no_labels(self):
+        entry, step, run, _ = self._round()
+        self.assertIsNone(entry)
+        step.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(self.hq.load_split(self.labels / "split.json")["rounds"], [])
+        write_labels(self.labels, [])
+        entry, step, run, _ = self._round()
+        self.assertIsNone(entry)
+        step.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(self.hq.load_split(self.labels / "split.json")["rounds"], [])
+
+    def test_round_too_few_labels_assigns_split_only(self):
+        (self.labels / "images").mkdir(parents=True)
+        rows = []
+        for i in (1, 2):
+            sha = f"{i:040x}"
+            write_img(self.labels / "images" / f"{sha}.jpg", smooth_image(i))
+            (self.data / "images" / f"{i}.jpg").write_bytes(b"x")
+            rows.append(label_row(sha, key=f"k{i}", img_id=i))
+        rows.append(label_row("f" * 40, key="k3", img_id=3))      # label image gone
+        write_labels(self.labels, rows)
+        entry, step, run, out = self._round()
+        self.assertIsNone(entry)
+        step.assert_not_called()
+        run.assert_not_called()
+        split = self.hq.load_split(self.labels / "split.json")
+        self.assertEqual(sorted(split["assigned"]), [f"{1:040x}", f"{2:040x}"])
+        self.assertEqual(split["assigned"][f"{1:040x}"]["hash"],
+                         dhash(smooth_image(1)))
+        self.assertEqual(split["rounds"], [])
+        self.assertIn("1 label image", out)
+        self.assertIn(str(self.hq.MIN_UNSURE), out)
+        self.assertIn(str(self.hq.MIN_RANDOM), out)
+
+    def _enough_labels(self):
+        rows, assigned = [], {}
+        kinds = ["train"] * 5 + ["heldout"] * 25 + ["random"] * 40
+        for i, kind in enumerate(kinds, 1):
+            sha = f"{i:040x}"
+            (self.data / "images" / f"{i}.jpg").write_bytes(b"x")
+            rows.append(label_row(sha, key=f"k{i}", img_id=i,
+                                  mode="random" if kind == "random" else "uncertain"))
+            assigned[sha] = {"hash": i << 20, "split": kind}
+        write_labels(self.labels, rows)
+        self.hq.save_split(self.labels / "split.json", {"assigned": assigned, "rounds": []})
+
+    def test_round_promotes_then_keeps(self):
+        import torch
+        self._enough_labels()
+        torch.save({"model": {}, "args": {"pseudo_axes": "all"}}, self.models / "pose_net.pt")
+        cand = self.models / "pose_net_hq_candidate.pt"
+        torch.save({"model": {"w": 1}, "args": {"pseudo_axes": "all"}}, cand)
+        scored = {"heldout": 25, "random": 40}
+        better = ({"pose_net": {"unsure": 20.0, "random": 10.0},
+                   "pose_net_hq_candidate": {"unsure": 15.0, "random": 10.5}}, scored, None)
+        with mock.patch.object(self.hq, "score_models", return_value=better) as sm:
+            entry, step, run, _ = self._round()
+        self.assertEqual(sm.call_args.args[0], ["pose_net", "pose_net_hq_candidate"])
+        self.assertTrue(entry["promoted"])
+        promoted = self.models / "pose_net_hq.pt"
+        self.assertEqual(promoted.read_bytes(), cand.read_bytes())
+        self.assertTrue(cand.exists())
+        names = [c.args[0] for c in step.call_args_list]
+        self.assertEqual(len(names), 4)
+        train = [list(map(str, c.args[1])) for c in step.call_args_list if "train" in c.args[1]][0]
+        self.assertEqual(train[train.index("--init") + 1], str(self.models / "pose_net.pt"))
+        self.assertEqual(train[train.index("--pseudo-axes") + 1], "all")
+        self.assertEqual(train[train.index("--name") + 1], "pose_net_hq_candidate")
+        self.assertEqual(train[train.index("--steps") + 1], "5")
+        flat = [list(map(str, c.args[1])) for c in step.call_args_list]
+        self.assertIn("labels", flat[0])
+        self.assertIn("pose_net_hq", flat[2])
+        self.assertIn("manneko.pose.fuse_pose", flat[3])
+        run.assert_not_called()
+        split = self.hq.load_split(self.labels / "split.json")
+        self.assertEqual(len(split["rounds"]), 1)
+        r = split["rounds"][0]
+        self.assertEqual(r["counts"], {"train": 5, "heldout": 25, "random": 40})
+        self.assertEqual(r["base"], "pose_net")
+        self.assertTrue(r["promoted"])
+        self.assertEqual(r["scores"]["candidate"], {"unsure": 15.0, "random": 10.5})
+        self.assertIsNone(r["scores"]["danbooru_random"])
+
+        # second round: the promoted branch is now the base; a worse candidate is kept out
+        torch.save({"model": {"w": 2}, "args": {"pseudo_axes": "all"}}, cand)
+        worse = ({"pose_net_hq": {"unsure": 15.0, "random": 10.5},
+                  "pose_net_hq_candidate": {"unsure": 14.0, "random": 12.0}}, scored, None)
+        before = promoted.read_bytes()
+        with mock.patch.object(self.hq, "score_models", return_value=worse):
+            entry, step, run, _ = self._round()
+        self.assertFalse(entry["promoted"])
+        self.assertEqual(entry["reason"], "random set worse by 1.5 deg")
+        self.assertEqual(promoted.read_bytes(), before)
+        self.assertEqual(len(step.call_args_list), 2)          # no predict / fuse
+        train = list(map(str, step.call_args_list[1].args[1]))
+        self.assertEqual(train[train.index("--init") + 1], str(promoted))
+        split = self.hq.load_split(self.labels / "split.json")
+        self.assertEqual([r["promoted"] for r in split["rounds"]], [True, False])
+        self.assertEqual(split["rounds"][1]["base"], "pose_net_hq")
+
+    def test_label_crops_skips_uncut_and_blank(self):
+        a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        rows = [label_row(s, key=f"k{i}") for i, s in enumerate((a, b, c, d))]
+        crops = np.zeros((3, 256, 256, 3), np.uint8)
+        crops[0] += 7                                     # a
+        crops[2] += 9                                     # slot 2 holds another label
+        (self.data / "crops").mkdir()
+        np.save(self.data / "crops/labels.npy", crops)
+        (self.data / "crops/labels_index.json").write_text(json.dumps([a, b, "x" * 40]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            got, kept = self.hq.label_crops(rows, [rows[3], rows[0], rows[1], rows[2]], self.data)
+            none, nothing = self.hq.label_crops(rows, [], self.data)
+        self.assertEqual(kept, [rows[0]])
+        self.assertEqual(int(got[0, 0, 0, 0]), 7)
+        self.assertEqual(nothing, [])
+
+    def test_score_models_network_error(self):
+        import torch
+
+        class Ahead(torch.nn.Module):                     # always answers "looking straight ahead"
+            def forward(self, x):
+                return torch.eye(3).repeat(len(x), 1, 1)
+
+        rows = [label_row("a" * 40, key="k1", img_id=1, yaw=30.0),
+                label_row("b" * 40, key="k2", img_id=2, yaw=40.0),
+                label_row("c" * 40, key="k3", img_id=3, yaw=10.0, mode="random"),
+                label_row("d" * 40, key="k4", img_id=4, yaw=5.0)]      # train: never scored
+        write_labels(self.labels, rows)
+        for i in range(1, 5):
+            (self.data / "images" / f"{i}.jpg").write_bytes(b"x")
+        (self.data / "crops").mkdir()
+        np.save(self.data / "crops/labels.npy", np.full((4, 256, 256, 3), 90, np.uint8))
+        (self.data / "crops/labels_index.json").write_text(json.dumps([r["sha1"] for r in rows]))
+        split = split_of(**{"a" * 40: (0, "heldout"), "b" * 40: (1, "heldout"),
+                            "c" * 40: (2, "random"), "d" * 40: (3, "train")})
+        with mock.patch.object(self.pn, "load_model", return_value=Ahead()), \
+                mock.patch.object(self.hq, "_danbooru_random", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            scores, n, dan = self.hq.score_models(["m"], self.data, self.labels, split,
+                                                  device="cpu")
+        self.assertEqual(n, {"heldout": 2, "random": 1})
+        self.assertAlmostEqual(scores["m"]["unsure"], 35.0, places=3)
+        self.assertAlmostEqual(scores["m"]["random"], 10.0, places=3)
+        self.assertIsNone(dan)
+
+
 if __name__ == "__main__":
     unittest.main()
