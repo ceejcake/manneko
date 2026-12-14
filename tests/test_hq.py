@@ -342,5 +342,148 @@ class PixivOriginalSizeTest(unittest.TestCase):
             self.assertTrue((src / "2.jpg").exists())
 
 
+def label_row(sha, key=None, img_id=None, conf=None, yaw=0.0):
+    row = {"sha1": sha, "image": f"images/{sha}.jpg", "bbox": [0, 0, 10, 10],
+           "label": {"yaw": yaw, "pitch": 0.0, "roll": 0.0}}
+    if key is not None or img_id is not None:
+        row["source"] = {"key": key, "id": img_id, "face": 0, "mode": "uncertain"}
+    if conf is not None:
+        row["human_confidence"] = conf
+    return row
+
+
+def split_of(**by_sha):
+    return {"assigned": {s: {"hash": h, "split": kind}
+                         for s, (h, kind) in by_sha.items()}, "rounds": []}
+
+
+class HumanStreamTest(unittest.TestCase):
+    def setUp(self):
+        from manneko.pose import pose_net
+        self.pn = pose_net
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.images = self.root / "images"
+        self.images.mkdir()
+
+    def test_human_rows_split(self):
+        a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        for i in (1, 2, 3):
+            (self.images / f"{i}.jpg").write_bytes(b"x")
+        old = label_row(a, key="k1", img_id=1, yaw=10.0)
+        new = label_row(a, key="k1", img_id=1, yaw=20.0)
+        rows = [old, label_row(b, key="k2", img_id=2), label_row(c, key="k3", img_id=3),
+                new, label_row(d)]        # d: no split entry -> never used
+        split = split_of(**{a: (0, "train"), b: (1, "heldout"), c: (2, "random")})
+        with contextlib.redirect_stdout(io.StringIO()):
+            train = self.pn.human_rows(rows, split, self.images, "train")
+            held = self.pn.human_rows(rows, split, self.images, "heldout")
+            rand = self.pn.human_rows(rows, split, self.images, "random")
+        self.assertEqual(len(train), 1)
+        self.assertIs(train[0], new)
+        self.assertEqual([r["sha1"] for r in held], [b])
+        self.assertEqual([r["sha1"] for r in rand], [c])
+
+    def test_human_rows_direct_labels_each_own_key(self):
+        a = "a" * 40
+        rows = [label_row(a, yaw=1.0), label_row(a, yaw=2.0)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = self.pn.human_rows(rows, split_of(**{a: (0, "train")}), self.images, "train")
+        self.assertEqual(len(got), 2)
+
+    def test_human_rows_skip_missing(self):
+        a, b = "a" * 40, "b" * 40
+        (self.images / "1.jpg").write_bytes(b"x")
+        rows = [label_row(a, key="k1", img_id=1), label_row(b, key="k2", img_id=2)]
+        split = split_of(**{a: (0, "train"), b: (1, "train")})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = self.pn.human_rows(rows, split, self.images, "train")
+        self.assertEqual([r["sha1"] for r in got], [a])
+        self.assertIn("1", out.getvalue())
+
+    def test_human_weight(self):
+        self.assertAlmostEqual(self.pn.human_weight({"human_confidence": 8}), 0.8)
+        self.assertAlmostEqual(self.pn.human_weight({}), 0.5)
+        self.assertAlmostEqual(self.pn.human_weight({"human_confidence": None}), 0.5)
+
+    def test_near_held_out(self):
+        stems = np.array(["10", "10", "11", "12", "13", "99"])
+        dhashes = {"10": 0b1111, "11": (1 << 40) - 1, "12": 0xFF << 50,
+                   "13": (1 << 63) | ((1 << 20) - 1)}
+        split = split_of(**{"a" * 40: (0, "heldout"), "b" * 40: (0xFF << 50 | 1, "random"),
+                            "c" * 40: ((1 << 40) - 1, "train")})
+        got = self.pn.near_held_out(stems, dhashes, split)
+        # 10: 4 bits from heldout; 12: 1 bit from random; 11 only near a train image;
+        # 13 far from everything; 99 has no dHash
+        self.assertEqual(got.tolist(), [True, True, False, True, False, False])
+        self.assertEqual(self.pn.near_held_out(stems, dhashes, split_of()).tolist(), [False] * 6)
+
+    def test_load_human_train_skips_uncut_and_blank(self):
+        a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        data, labels = self.root / "data_hq", self.root / "labels_hq"
+        (data / "crops").mkdir(parents=True)
+        (data / "images").mkdir()
+        labels.mkdir()
+        for i in (1, 2, 3, 4):
+            (data / "images" / f"{i}.jpg").write_bytes(b"x")
+        rows = [label_row(a, key="k1", img_id=1, conf=8, yaw=30.0),
+                label_row(b, key="k2", img_id=2),          # crop is blank: image was unreadable
+                label_row(d, key="k4", img_id=4),          # held out
+                label_row(c, key="k3", img_id=3)]          # labelled after the crops were cut
+        (labels / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
+                                             encoding="utf-8")
+        crops = np.zeros((3, 256, 256, 3), np.uint8)
+        crops[0] += 7
+        crops[2] += 9
+        np.save(data / "crops/labels.npy", crops)
+        (data / "crops/labels_index.json").write_text(json.dumps([a, b, d]))
+        split = split_of(**{a: (0, "train"), b: (1, "train"), c: (2, "train"),
+                            d: (3, "heldout")})
+        with mock.patch.object(self.pn, "DATA", data), mock.patch.object(self.pn, "LABELS", labels), \
+                contextlib.redirect_stdout(io.StringIO()):
+            h = self.pn.load_human_train(split)
+            self.assertIsNone(self.pn.load_human_train(split_of(**{d: (3, "heldout")})))
+        self.assertEqual(len(h["crops"]), 1)
+        self.assertEqual(int(h["crops"][0, 0, 0, 0]), 7)
+        self.assertAlmostEqual(float(h["weights"][0]), 0.8)
+        self.assertEqual(h["rots"].shape, (1, 3, 3))
+        want = self.pn.angles_to_matrix_np(np.array([[30.0, 0, 0]], np.float32))
+        self.assertTrue(np.allclose(h["rots"], want, atol=1e-5))
+
+
+    def test_checkpoint_args_load_with_weights_only(self):
+        import argparse
+        import torch
+        args = argparse.Namespace(name="x", data=Path("data_hq"), split=Path("labels_hq/split.json"),
+                                  init=None, steps=5)
+        buf = io.BytesIO()
+        torch.save({"model": {}, "args": self.pn.checkpoint_args(args)}, buf)
+        buf.seek(0)
+        got = torch.load(buf, map_location="cpu")["args"]
+        self.assertEqual(got["data"], str(Path("data_hq")))
+        self.assertIsNone(got["init"])
+        self.assertEqual(got["steps"], 5)
+
+
+class PoseDataLabelsIndexTest(unittest.TestCase):
+    def test_do_labels_writes_index(self):
+        from manneko.pose import pose_data
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            labels, data = root / "labels_hq", root / "data_hq"
+            (labels / "images").mkdir(parents=True)
+            a, b = "a" * 40, "b" * 40
+            write_img(labels / "images" / f"{a}.jpg", cv2.resize(smooth_image(1), (64, 64)))
+            rows = [label_row(a), label_row(b)]          # b's image is missing
+            (labels / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
+                                                 encoding="utf-8")
+            args = mock.Mock(labels=labels, data=data)
+            quiet(pose_data.do_labels, args)
+            self.assertEqual(json.loads((data / "crops/labels_index.json").read_text()), [a, b])
+            self.assertEqual(np.load(data / "crops/labels.npy").shape[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

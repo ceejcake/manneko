@@ -10,7 +10,8 @@ trained on three kinds of supervision:
   tags        real drawings tagged "profile" on Danbooru                     -> must face sideways
 
 The human labels in labels/labels.jsonl are never trained on; their images are removed
-from the real set. They are the test.
+from the real set. They are the test. (Exception, HQ branch: with --split, the train-split
+labels of labels_hq are trained on as a fourth stream; the held-out ones stay the test.)
 
     python -m manneko.pose.pose_net train --steps 6000
     python -m manneko.pose.pose_net eval
@@ -362,6 +363,104 @@ def load_human():
 
 
 # ---------------------------------------------------------------------------
+# Human labels as training data (HQ branch, only with --split)
+# ---------------------------------------------------------------------------
+
+def human_rows(rows: list[dict], split: dict, images_dir: Path, which: str) -> list[dict]:
+    """The latest label per source key whose image is in split `which` ("train"|"heldout"|"random").
+
+    Labels without a split entry are left out. A label whose library image (source.id) is
+    no longer in images_dir is skipped; labels without an id keep their own image.
+    Returns the row dicts themselves (not copies).
+    """
+    latest = {}
+    for i, row in enumerate(rows):
+        src = row.get("source") or {}
+        latest[src.get("key") or f"direct_{i}"] = row
+    assigned = split.get("assigned", {})
+    picked = [r for r in latest.values()
+              if (assigned.get(r.get("sha1")) or {}).get("split") == which]
+    stems = None
+    kept, missing = [], 0
+    for r in picked:
+        img_id = (r.get("source") or {}).get("id")
+        if img_id is not None and img_id != "":
+            if stems is None:
+                stems = {p.stem for p in Path(images_dir).iterdir()} if Path(images_dir).is_dir() else set()
+            if str(img_id) not in stems:
+                missing += 1
+                continue
+        kept.append(r)
+    if missing:
+        print(f"human labels ({which}): skipped {missing} whose image is missing from {images_dir}", flush=True)
+    return kept
+
+
+def human_weight(row: dict) -> float:
+    """The labeller's confidence (1-10) as a weight; unrated labels count half."""
+    c = row.get("human_confidence")
+    return 0.5 if c is None else float(c) / 10
+
+
+def load_human_train(split: dict) -> dict | None:
+    """Crops, rotations and weights of the train-split human labels, or None if there are none."""
+    rows = [json.loads(line) for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines()
+            if line.strip()]
+    train = human_rows(rows, split, DATA / "images", "train")
+    if not train:
+        return None
+    crops = np.load(DATA / "crops/labels.npy", mmap_mode="r")
+    index_path = DATA / "crops/labels_index.json"
+    index = json.loads(index_path.read_text(encoding="utf8")) if index_path.exists() else None
+    pos = {id(r): i for i, r in enumerate(rows)}
+    keep, uncut, blank = [], 0, 0
+    for r in train:
+        i = pos[id(r)]
+        if i >= len(crops) or (index is not None and (i >= len(index) or index[i] != r.get("sha1"))):
+            uncut += 1
+        elif not crops[i].any():
+            blank += 1
+        else:
+            keep.append(i)
+    if uncut:
+        print(f"human labels: {uncut} saved after the crops were cut (run pose_data labels)", flush=True)
+    if blank:
+        print(f"human labels: {blank} with a blank crop (image missing when cut)", flush=True)
+    if not keep:
+        return None
+    ang = np.array([[rows[i]["label"][a] for a in AXES] for i in keep], np.float32)
+    return dict(crops=np.ascontiguousarray(crops[keep]), rots=angles_to_matrix_np(ang),
+                weights=np.array([human_weight(rows[i]) for i in keep], np.float32))
+
+
+def read_dhashes(path: Path) -> dict[str, int]:
+    """Image id -> dHash from a library's sources.csv (empty if there is none)."""
+    if not Path(path).exists():
+        return {}
+    with open(path, newline="", encoding="utf8") as fh:
+        return {r["id"]: int(r["dhash"]) for r in csv.DictReader(fh) if r.get("dhash")}
+
+
+def near_held_out(stems: np.ndarray, dhashes: dict[str, int], split: dict, dist: int | None = None) -> np.ndarray:
+    """Per face: is its image within `dist` bits of a held-out or random label image?"""
+    from manneko.pipeline.hq import SPLIT_DIST
+    dist = SPLIT_DIST if dist is None else dist
+    held = np.array([e["hash"] for e in split.get("assigned", {}).values()
+                     if e["split"] in ("heldout", "random")], np.uint64)
+    out = np.zeros(len(stems), bool)
+    if not len(held) or not len(stems):
+        return out
+    uniq, inv = np.unique(np.asarray(stems).astype(str), return_inverse=True)
+    has = np.array([u in dhashes for u in uniq])
+    h = np.array([dhashes.get(u, 0) for u in uniq], np.uint64)
+    near = np.zeros(len(uniq), bool)
+    for s in range(0, len(uniq), 4096):
+        bits = np.bitwise_count(h[s:s + 4096, None] ^ held[None, :])
+        near[s:s + 4096] = (bits <= dist).any(1)
+    return (near & has)[inv.reshape(-1)]
+
+
+# ---------------------------------------------------------------------------
 # Prediction
 # ---------------------------------------------------------------------------
 
@@ -478,8 +577,9 @@ def evaluate(model, device, real=None, synth_val=None, verbose=True):
 # Training
 # ---------------------------------------------------------------------------
 
-def batches(real, synth, args, rng):
-    """Background thread producing (synth crops, synth R, real crops, real R, real weight, profile crops)."""
+def batches(real, synth, args, rng, human=None):
+    """Background threads producing (synth crops, synth R, real crops, real R, real weight, profile crops,
+    human crops, human R, human weight); the human items are None without a human stream."""
     q: queue.Queue = queue.Queue(maxsize=6)
     usable = real["ok"] & ~real["blocked"]
     pseudo = np.flatnonzero(usable & (real["conf"] >= args.min_conf) & (np.abs(real["angles"][:, 0]) <= args.max_yaw))
@@ -501,6 +601,11 @@ def batches(real, synth, args, rng):
                     pseudo_w[pi]]
             item.append(np.asarray(real["crops"][np.sort(rng.choice(prof, args.n_profile, replace=False))])
                         if len(prof) >= args.n_profile and args.n_profile else None)
+            if human is not None:
+                hi = rng.integers(len(human["rots"]), size=args.n_human)   # with replacement
+                item += [human["crops"][hi], human["rots"][hi], human["weights"][hi]]
+            else:
+                item += [None, None, None]
             q.put(item)
 
     for _ in range(3):
@@ -509,12 +614,33 @@ def batches(real, synth, args, rng):
         yield q.get()
 
 
+def checkpoint_args(args) -> dict:
+    """The run's options for the checkpoint, paths as text: torch.load's default
+    (weights_only) refuses pathlib objects, so a checkpoint holding them would not load."""
+    return {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+
+
 def train(args) -> None:
     self_test()
     device = "cuda:0"
     torch.backends.cudnn.benchmark = True
     rng = np.random.default_rng(args.seed)
     real = load_real(args.pseudo)
+    human = None
+    if args.split is not None:
+        from manneko.pipeline.hq import load_split
+        split = load_split(args.split)
+        # Pictures near a held-out or random label image stay out of the pseudo-labels too.
+        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), split)
+        real["blocked"] = real["blocked"] | near
+        print(f"split {args.split}: {int(near.sum()):,} library faces near held-out label images blocked",
+              flush=True)
+        human = load_human_train(split) if args.n_human > 0 else None
+        if human is None:
+            print("no train-split human labels: training without the human stream", flush=True)
+        else:
+            print(f"human stream: {len(human['rots'])} train-split labels, {args.n_human} per step, "
+                  f"weight x{args.human_weight}", flush=True)
     synth = load_synth(exclude=HOLDOUT_MODELS)
     synth_val = load_synth(names=HOLDOUT_MODELS)
     if synth_val is not None and len(synth_val["angles"]) > 600:
@@ -536,29 +662,35 @@ def train(args) -> None:
     scaler = torch.amp.GradScaler("cuda")
     cap, eps = math.radians(args.cap), math.radians(args.eps)
     OUT.mkdir(parents=True, exist_ok=True)
-    stream = batches(real, synth, args, rng)
-    log = dict(s=0.0, p=0.0, t=0.0, n=0)
+    stream = batches(real, synth, args, rng, human)
+    log = dict(s=0.0, p=0.0, t=0.0, h=0.0, n=0)
     start = time.time()
     for step in range(1, args.steps + 1):
         warm = min(1.0, step / max(1, args.warmup))
         cos = 0.5 * (1 + math.cos(math.pi * step / args.steps))
         for g, b in zip(opt.param_groups, base):
             g["lr"] = b * warm * (0.02 + 0.98 * cos)
-        sc, sr, pc, pr, pw, tc = next(stream)
+        sc, sr, pc, pr, pw, tc, hc, hr, hw = next(stream)
         sc, sr = torch.from_numpy(sc).to(device), torch.from_numpy(sr).to(device)
         pc, pr, pw = torch.from_numpy(pc).to(device), torch.from_numpy(pr).to(device), torch.from_numpy(pw).to(device)
         xp, rp = augment(pc, pr, True)
         xs, rs = augment(sc, sr, True, bg_source=xp * 127.5 + 127.5)
         parts = [xs, xp]
+        n_tag = 0
         if tc is not None:
             xt, _ = augment(torch.from_numpy(tc).to(device), torch.eye(3, device=device).repeat(len(tc), 1, 1), True,
                             max_roll=20.0)
             parts.append(xt)
+            n_tag = len(xt)
+        if hc is not None:
+            xh, rh = augment(torch.from_numpy(hc).to(device), torch.from_numpy(hr).to(device), True)
+            parts.append(xh)
         x = torch.cat(parts).contiguous(memory_format=torch.channels_last)
         model.train()
         with torch.autocast("cuda"):
             pred = model(x)
         ps, pp = pred[:len(xs)], pred[len(xs):len(xs) + len(xp)]
+        off = len(xs) + len(xp)
         loss_s = geodesic(ps, rs).mean()
         gp = geodesic(pp, rp)
         # Pseudo-labels are rough: anything within eps counts as agreement (so the solver's
@@ -576,9 +708,14 @@ def train(args) -> None:
         loss = loss_s + args.w_pseudo * loss_p
         loss_t = torch.zeros((), device=device)
         if tc is not None and step > args.tag_after:
-            side = pred[len(xs) + len(xp):][:, 0, 2].abs()     # |sin yaw * cos pitch|: 1 = pure side view
+            side = pred[off:off + n_tag][:, 0, 2].abs()     # |sin yaw * cos pitch|: 1 = pure side view
             loss_t = F.relu(args.profile_min - side).mean()
             loss = loss + args.w_tag * loss_t
+        if hc is not None:
+            # Human labels are exact enough to trust on every axis: no free zone, no cap.
+            gh = geodesic(pred[off + n_tag:], rh)
+            loss = loss + (gh * torch.from_numpy(hw).to(device)).mean() * args.human_weight
+            log["h"] += gh.mean().item()
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
@@ -588,13 +725,15 @@ def train(args) -> None:
         log["s"] += loss_s.item(); log["p"] += gp.mean().item(); log["t"] += loss_t.item(); log["n"] += 1
         if step % 100 == 0:
             n = log["n"]
+            hum = f"human {math.degrees(log['h'] / n):5.1f} deg  " if human is not None else ""
             print(f"step {step}/{args.steps}  synth {math.degrees(log['s'] / n):5.1f} deg  pseudo "
-                  f"{math.degrees(log['p'] / n):5.1f} deg  tag {log['t'] / n:.3f}  "
+                  f"{math.degrees(log['p'] / n):5.1f} deg  tag {log['t'] / n:.3f}  {hum}"
                   f"{(time.time() - start) / step:.2f} s/step", flush=True)
-            log = dict(s=0.0, p=0.0, t=0.0, n=0)
+            log = dict(s=0.0, p=0.0, t=0.0, h=0.0, n=0)
         if step % args.eval_every == 0 or step == args.steps:
             evaluate(model, device, real, synth_val)
-            torch.save({"model": model.state_dict(), "step": step, "args": vars(args)}, OUT / f"{args.name}.pt")
+            torch.save({"model": model.state_dict(), "step": step, "args": checkpoint_args(args)},
+                       OUT / f"{args.name}.pt")
     print(f"saved {OUT / (args.name + '.pt')}")
 
 
@@ -630,6 +769,11 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init", type=Path, help="start from this checkpoint")
     ap.add_argument("--pseudo", type=Path, help="npz with angles+conf replacing the stored solver poses")
+    ap.add_argument("--split", type=Path,
+                    help="split.json: train on the train-split human labels and keep pictures near held-out "
+                         "label images out of the pseudo-labels (HQ branch)")
+    ap.add_argument("--n-human", type=int, default=4, help="with --split: human labels per step")
+    ap.add_argument("--human-weight", type=float, default=2.0, help="with --split: human loss weight")
     args = ap.parse_args()
     global DATA, LABELS
     DATA, LABELS = args.data, args.labels

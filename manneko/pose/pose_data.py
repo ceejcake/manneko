@@ -77,13 +77,19 @@ def do_real(args) -> None:
 def do_labels(args) -> None:
     rows = [json.loads(line) for line in (args.labels / "labels.jsonl").read_text(encoding="utf8").splitlines()
             if line.strip()]
-    crops = []
+    crops, missing = [], 0
     for r in rows:
-        img = lc.read_image(args.labels / r["image"])
+        path = args.labels / r["image"]
+        img = lc.read_image(path) if path.exists() else None
+        missing += img is None
         crops.append(cut(img, r["bbox"]) if img is not None else np.zeros((SIZE, SIZE, 3), np.uint8))
     out = args.data / "crops"
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     np.save(out / "labels.npy", np.array(crops))
+    # Which label each crop belongs to: rows saved after this cut are detectable.
+    (out / "labels_index.json").write_text(json.dumps([r.get("sha1") for r in rows]), encoding="utf8")
+    if missing:
+        print(f"{missing} label image(s) missing or unreadable: blank crops")
     print(f"{len(crops)} label crops -> {out / 'labels.npy'}")
 
 
