@@ -1,10 +1,11 @@
 """High-quality library helpers (pixiv + osu! backgrounds): dHash, osu! parsing, held-out split."""
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 from manneko import ROOT
 
@@ -86,4 +87,14 @@ def load_split(path):
 
 
 def save_split(path, split):
-    Path(path).write_text(json.dumps(split, indent=1), encoding="utf-8")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(split, f, indent=1)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise

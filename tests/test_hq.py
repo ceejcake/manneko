@@ -1,10 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from manneko.pipeline.hq import (assign_splits, dhash, hamming,
-                                 osu_background, osu_creator)
+                                 load_split, osu_background, osu_creator,
+                                 save_split)
 
 
 def smooth_image(seed):
@@ -60,6 +63,48 @@ class HqHelpersTest(unittest.TestCase):
                               {"assigned": {}, "rounds": []})
         split = assign_splits([lab(s_near)], {s_near: 1}, split)
         self.assertEqual(split["assigned"][s_near]["split"], "heldout")
+
+    def _split(self, assigned):
+        return {"assigned": {k: {"hash": h, "split": v}
+                             for k, (h, v) in assigned.items()}, "rounds": []}
+
+    def test_precedence_rules(self):
+        lab = lambda s, m="uncertain": {"sha1": s, "source": {"mode": m}}
+        held, train = "a" * 40, "b" * 40
+        base = {held: (0, "heldout"), train: ((1 << 40) - 1, "train")}
+        far = (1 << 40) - 1
+        # (a) own sha1 says heldout, near a train image -> train
+        s_a = "00000005" + "1" * 32
+        r = assign_splits([lab(s_a)], {s_a: far ^ 0b11}, self._split(base))
+        self.assertEqual(r["assigned"][s_a]["split"], "train")
+        # (b) near both held-out and train -> heldout
+        s_b = "00000001" + "2" * 32
+        split = self._split({held: (0, "heldout"), train: (0xFF, "train")})
+        r = assign_splits([lab(s_b)], {s_b: 0b1111}, split)
+        self.assertEqual(r["assigned"][s_b]["split"], "heldout")
+        # (c) random mode near a held-out image -> random
+        s_c = "00000001" + "3" * 32
+        r = assign_splits([lab(s_c, "random")], {s_c: 1}, self._split(base))
+        self.assertEqual(r["assigned"][s_c]["split"], "random")
+        # (d) existing entry unchanged by a different hash/mode
+        s_d = "00000001" + "4" * 32
+        r = assign_splits([lab(s_d)], {s_d: far}, self._split(base))
+        before = dict(r["assigned"][s_d])
+        r = assign_splits([lab(s_d, "random")], {s_d: 0}, r)
+        self.assertEqual(r["assigned"][s_d], before)
+
+    def test_save_load_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "sub" / "split.json"
+            split = {"assigned": {"x" * 40: {"hash": (1 << 63) | 5,
+                                             "split": "train"}},
+                     "rounds": []}
+            save_split(path, split)
+            self.assertEqual(load_split(path), split)
+            self.assertEqual([p.name for p in path.parent.iterdir()],
+                             ["split.json"])
+            self.assertEqual(load_split(Path(d) / "none.json"),
+                             {"assigned": {}, "rounds": []})
 
 
 if __name__ == "__main__":
