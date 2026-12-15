@@ -414,9 +414,9 @@ def _select(data, pose):
         danbooru_pipeline.DATA = old
 
 
-def tag(data, batch=16):
+def tag(data, batch=16, redo=False):
     from manneko.pipeline import layout
-    counts = layout.tag_library(Path(data).resolve(), batch)
+    counts = layout.tag_library(Path(data).resolve(), batch, redo=redo)
     print(f"tag: {counts['tagged']} tagged, {counts['excluded']} of them excluded, "
           f"{counts['skipped']} already tagged, {counts['unreadable']} unreadable", flush=True)
     return counts
@@ -711,7 +711,9 @@ def main(argv=None):
     p = sub.add_parser("tag", help="mark comic pages and collages (layout.csv)")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--batch", type=int, default=16)
-    p.set_defaults(fn=lambda a: tag(a.data, a.batch))
+    p.add_argument("--redo", action="store_true",
+                   help="re-score every image and rewrite layout.csv (atomic replace)")
+    p.set_defaults(fn=lambda a: tag(a.data, a.batch, a.redo))
     p = sub.add_parser("measure", help="layout tags, poses, crops, network, fusion")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--net", default=None)

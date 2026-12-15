@@ -54,6 +54,31 @@ def illustration(rng, w=800, h=1000):
     return cv2.GaussianBlur(img, (5, 5), 0)
 
 
+def subject_on_white(rng, w=1000, h=800):
+    """Flat white background, textured figures in the middle with narrow white gaps
+    between them: flat columns inside a flat background, not gutters."""
+    img = np.full((h, w, 3), 255, np.uint8)
+    for k, cx in enumerate((300, 520, 740)):
+        mask = np.zeros((h, w), np.uint8)
+        cv2.ellipse(mask, (cx, h // 2), (100, 250), 0, 0, 360, 255, -1)
+        img[mask > 0] = textured(h, w, COLOURS[k], rng)[mask > 0]
+    return img
+
+
+def panels(rng, axis, w=1000, h=800, gap=10, margin=20):
+    """Two textured panels side by side (axis 1) or stacked (axis 0) on white."""
+    img = np.full((h, w, 3), 255, np.uint8)
+    if axis == 1:
+        pw = (w - 2 * margin - gap) // 2
+        img[margin:h - margin, margin:margin + pw] = textured(h - 2 * margin, pw, COLOURS[0], rng)
+        img[margin:h - margin, margin + pw + gap:margin + 2 * pw + gap] = textured(h - 2 * margin, pw, COLOURS[1], rng)
+    else:
+        ph = (h - 2 * margin - gap) // 2
+        img[margin:margin + ph, margin:w - margin] = textured(ph, w - 2 * margin, COLOURS[0], rng)
+        img[margin + ph + gap:margin + 2 * ph + gap, margin:w - margin] = textured(ph, w - 2 * margin, COLOURS[1], rng)
+    return img
+
+
 def write_layout(path, rows):
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=layout.COLUMNS)
@@ -85,11 +110,28 @@ class GutterTest(unittest.TestCase):
         img[100:900, 100:700] = inner
         self.assertEqual(gutter_lines(img), (0, 0))
 
+    def test_flat_background_is_not_gutters(self):
+        # flat columns between figures on a white background have content on one side
+        # at a time along most of their length: they do not part two panels
+        img = subject_on_white(np.random.default_rng(4))
+        self.assertEqual(is_excluded({}, gutter_lines(img), layout.gutter_counts(img)[2]), "")
+
+    def test_two_panels_split(self):
+        img = panels(np.random.default_rng(5), axis=1)
+        v, h, split = layout.gutter_counts(img)
+        self.assertEqual((v, h, split), (1, 0, True))
+        self.assertNotEqual(is_excluded({}, (v, h), split), "")
+        # a lone horizontal line is more often a horizon than a panel border: kept
+        v, h, split = layout.gutter_counts(panels(np.random.default_rng(6), axis=0))
+        self.assertEqual((v, h, split), (0, 1, False))
+        self.assertEqual(is_excluded({}, (v, h), split), "")
+
     def test_tag_threshold(self):
         self.assertNotEqual(is_excluded({"comic": 0.36}, (0, 0)), "")
         self.assertEqual(is_excluded({"comic": 0.34, "upside-down": 0.9}, (0, 0)), "")
         self.assertEqual(is_excluded({}, (1, 0)), "")
         self.assertNotEqual(is_excluded({}, (2, 0)), "")
+        self.assertNotEqual(is_excluded({}, (1, 0), split=True), "")
 
 
 class ExcludedIdsTest(unittest.TestCase):
@@ -152,6 +194,37 @@ class TagLibraryTest(unittest.TestCase):
             counts = layout.tag_library(self.data)
         again.assert_not_called()
         self.assertEqual(counts["tagged"], 0)
+
+
+    def test_redo_rewrites_atomically(self):
+        rng = np.random.default_rng(1)
+        self._img(1, illustration(rng, 300, 400))
+        self._img(2, grid(rng, 450, 300))
+        write_layout(self.data / "layout.csv", [{"id": 2, "excluded": ""}, {"id": 9, "excluded": "comic 0.90"}])
+        before = (self.data / "layout.csv").read_bytes()
+        with mock.patch.object(layout, "MODEL_DIR", self.data / "nope"), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            layout.tag_library(self.data, redo=True)
+        self.assertEqual((self.data / "layout.csv").read_bytes(), before)
+        tagger = FakeTagger({t: 0.1 for t in layout.TAGS})
+        with mock.patch.object(layout, "Tagger", return_value=tagger), \
+                contextlib.redirect_stdout(io.StringIO()):
+            counts = layout.tag_library(self.data, batch=1, redo=True)
+        self.assertEqual((counts["tagged"], counts["skipped"]), (2, 0))
+        with open(self.data / "layout.csv", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual([r["id"] for r in rows], ["1", "2"])
+        self.assertEqual(excluded_ids(self.data), {2})
+        self.assertEqual(sorted(p.name for p in self.data.iterdir()), ["images", "layout.csv"])
+
+    def test_hq_tag_redo_flag(self):
+        from manneko.pipeline import hq
+        counts = {"tagged": 0, "excluded": 0, "skipped": 0, "unreadable": 0}
+        with mock.patch.object(layout, "tag_library", return_value=counts) as lib, \
+                contextlib.redirect_stdout(io.StringIO()):
+            hq.main(["tag", "--data", str(self.data), "--redo"])
+            hq.main(["tag", "--data", str(self.data)])
+        self.assertEqual([c.kwargs["redo"] for c in lib.call_args_list], [True, False])
 
 
 class MeasureRunsTagFirstTest(unittest.TestCase):
