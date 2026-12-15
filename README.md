@@ -1,4 +1,4 @@
-# Manneko
+<h1 align="center"><img src="docs/images/logo.webp" alt="Manneko" width="640"></h1>
 
 <!-- TODO: one-line pitch, e.g. "Find anime drawings of a head at exactly the angle you need to draw." -->
 Head-angle references for anime drawing: search a library of Danbooru illustrations by head yaw,

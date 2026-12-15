@@ -49,7 +49,7 @@ SCRIPTS = ["browse.js", "practice.js", "head.js", "orientation.js", "quality.js"
 STYLES = ["browse.css", "practice.css"]
 ENTRIES = ["browse.js", "toolbar.js"]        # the page's two <script type="module">, in order
 THREE = "vendor/three/build/three.module.js"
-PAGE_DIRS = ["fonts", "models"]
+PAGE_DIRS = ["fonts", "models", "brand"]
 ESBUILD = "esbuild@0.25"
 THUMB_QUALITY = 88   # WebP. Measured on 160 crops against the JPEG (quality 88) crops this replaces:
                      # PSNR 39.4 vs 38.4 dB and SSIM 0.987 vs 0.985, at 16.8 KB instead of 24.6 KB.
@@ -169,6 +169,7 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) 
     for font in fonts:
         if f'href="fonts/{font}"' in page:   # the two preloaded faces
             page = replace_once(page, f'href="fonts/{font}"', f'href="{versioned("fonts/" + font)}"', "browse.html")
+    page = replace_once(page, 'src="brand/logo.webp"', f'src="{versioned("brand/logo.webp")}"', "browse.html")
     if info:
         lines = "".join(f"<span>{html.escape(line)}</span>" for line in info)
         page = replace_once(page, '<p class="build-info" id="build-info" hidden></p>',

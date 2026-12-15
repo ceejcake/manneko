@@ -90,15 +90,11 @@ a { color: inherit; text-underline-offset: .2em; }
 .skip:focus { top: 8px; }
 .note { color: var(--ink-2); font-size: 12.5px; line-height: 1.5; text-wrap: pretty; }
 
-/* Brand: the head of the rail. The dashed frame reserves the logo's space until the owner
-   draws it; the name inside stays the page's h1. */
+/* Brand: the head of the rail. The logo (web/brand/logo.webp) is the page's h1; its alt text
+   is the name. */
 .brand { padding: 20px 20px 0; }
-.logo-slot {
-  display: grid; place-items: center;
-  height: 132px;
-  border: var(--rule) dashed var(--ink-3);
-  font: 700 30px/1 var(--face-label); letter-spacing: -.005em;
-}
+.logo-slot { margin: 0; line-height: 0; }
+.logo { display: block; width: 100%; height: auto; }
 .build-info { margin-top: 6px; font: 500 11.5px/1.35 var(--face-ui); color: var(--ink-2); }
 .build-info span { display: block; white-space: nowrap; }
 .theme-toggle {
@@ -472,7 +468,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   .browse-main { display: block; }
   /* The brand row scrolls away; the angle strip under it stays (sticky top = -brand height). */
   .brand { height: 56px; padding: 10px 14px 0; }
-  .logo-slot { width: max-content; height: 46px; padding: 0 14px; font-size: 21px; }
+  .logo { width: auto; height: 42px; }
   .brand:has(.build-info:not([hidden])) { display: flex; align-items: center; gap: 12px; }
   .build-info { margin-top: 0; font-size: 10.5px; }
   .rail {
