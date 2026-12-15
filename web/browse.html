@@ -257,7 +257,10 @@
               <button class="btn quiet" id="keep-unsure" type="button">↓ Not sure</button>
               <button class="btn" id="keep-yes" type="button">Keep →</button>
             </div>
-            <div class="row"><button class="btn quiet" id="keep-back" type="button">Back (Backspace)</button></div>
+            <div class="row"><button class="btn quiet" id="keep-back" type="button">Back (Backspace)</button>
+              <label class="keep-source">From <select id="keep-source">
+                <option value="mixed">pixiv + osu!</option><option value="pixiv">pixiv only</option><option value="osu">osu! only</option>
+              </select></label></div>
             <p id="keep-progress" class="note"></p>
             <p id="keep-status" class="note" role="status"></p>
           </div>

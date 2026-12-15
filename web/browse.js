@@ -536,19 +536,49 @@ function shuffle(items) {
 // the cut where the site starts showing a face; before that, medium-detail faces, where the
 // hand-made detail rule is least sure.
 const KEEP_EDGE = 0.7;
+const KEEP_BAND = 0.15;     // faces scored within this of KEEP_EDGE are the edge cases
+const KEEP_MIN_POOL = 300;  // a narrow band is topped up with the next-nearest faces
+const KEEP_EXPLORE = 5;     // every 5th face is any face, so the model sees the whole range
+// HQ ids: osu! backgrounds are numbered from 9,000,000,000 (hq.py), pixiv artworks below.
+const sourceOf = r => r.id >= 9e9 ? "osu" : "pixiv";
+
 function startKeep() {
-  const open = refs.filter(r => !hiddenFaces.has(r.key) && !ratings[r.key] && r.metrics);
+  const source = $("keep-source").value;
+  localStorage.setItem("keepSource", source);
+  const open = refs.filter(r => !hiddenFaces.has(r.key) && !ratings[r.key] && r.metrics
+    && (source === "mixed" || sourceOf(r) === source));
   const modelled = open.filter(r => r.qp != null);
   keepMode = modelled.length ? "model" : "detail";
-  const items = keepMode === "model"
-    ? modelled.sort((a, b) => Math.abs(a.qp - KEEP_EDGE) - Math.abs(b.qp - KEEP_EDGE))
-    : shuffle(open.filter(r => r.detail === "medium"));
+  let edge;
+  if (keepMode === "model") {
+    const byDistance = modelled.sort((a, b) => Math.abs(a.qp - KEEP_EDGE) - Math.abs(b.qp - KEEP_EDGE));
+    const inBand = byDistance.filter(r => Math.abs(r.qp - KEEP_EDGE) <= KEEP_BAND).length;
+    edge = byDistance.slice(0, Math.max(inBand, KEEP_MIN_POOL));
+  } else {
+    edge = open.filter(r => r.detail === "medium");
+  }
+  // Random order inside the edge pool, alternating pixiv and osu! when mixed, with a face
+  // from anywhere every KEEP_EXPLORE-th turn.
+  const bySource = ["pixiv", "osu"].map(k => shuffle(edge.filter(r => sourceOf(r) === k)));
+  const edgeOrder = [];
+  for (let i = 0; bySource.some(l => i < l.length); i++)
+    for (const l of bySource) if (i < l.length) edgeOrder.push(l[i]);
+  // The random picks come from the whole pool (an early model can score nearly every face
+  // inside the band); a face is only ever queued once.
+  const anywhere = shuffle([...open]), placed = new Set(), items = [];
+  const add = r => { if (!placed.has(r.key)) { placed.add(r.key); items.push(r); } };
+  for (let i = 0; i < edgeOrder.length; i++) {
+    if (i % KEEP_EXPLORE === KEEP_EXPLORE - 1)
+      while (anywhere.length) { const r = anywhere.pop(); if (!placed.has(r.key)) { add(r); r._random = true; break; } }
+    add(edgeOrder[i]);
+  }
   if (!items.length) {
     keepMode = null;
     $("status").textContent = "No unrated faces left for Keep / skip.";
     return;
   }
-  run = items.map(r => ({r, dist:0}));
+  run = items.map(r => ({r, dist:0, edge: !r._random}));
+  for (const r of items) delete r._random;
   openViewer(0);
 }
 function keepRate(rating) {
@@ -581,6 +611,8 @@ function stepQuality() {
 }
 $("quality-run").onclick = startQuality;
 $("keep-run").onclick = startKeep;
+$("keep-source").value = localStorage.getItem("keepSource") || "mixed";
+$("keep-source").onchange = () => { $("keep-source").blur(); startKeep(); };
 $("keep-yes").onclick = () => keepRate("good");
 $("keep-no").onclick = () => keepRate("poor");
 $("keep-unsure").onclick = () => stepQuality();
@@ -615,7 +647,9 @@ function openViewer(i) {
   if (keepMode) {
     const pick = ratings[r.key];
     $("keep-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · ${keepTally.keep} kept · ${keepTally.skip} skipped`
-      + (keepMode === "model" ? ` · model score ${r.qp.toFixed(2)}` : " · medium detail (no quality model yet)")
+      + ` · ${sourceOf(r) === "osu" ? "osu!" : "pixiv"}`
+      + (keepMode === "model" ? ` · model score ${r.qp != null ? r.qp.toFixed(2) : "none"}${run[i].edge ? "" : " (random pick)"}`
+        : run[i].edge ? " · medium detail (no quality model yet)" : " · random pick")
       + (pick ? ` · this face: ${pick === "good" ? "kept" : pick === "poor" ? "skipped" : pick}` : "");
     $("keep-back").disabled = i === 0;
   } else if (run) {
