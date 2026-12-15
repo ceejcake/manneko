@@ -18,7 +18,10 @@ from manneko import ROOT
 
 MODEL_DIR = ROOT / "models" / "wd-convnext-tagger-v3"
 LAYOUT_TAGS = ("comic", "4koma", "2koma", "collage", "column_lineup", "split_screen")
-TAGS = LAYOUT_TAGS + ("upside-down", "sideways")       # the last two are recorded only
+# Photos of real people (osu! backgrounds of singers and bands). The tagger has no photo tag;
+# "realistic" scored 0.39-0.95 on every close-up photo rated so far and under 0.1 on drawings.
+PHOTO_TAGS = {"realistic": 0.3}
+TAGS = LAYOUT_TAGS + ("upside-down", "sideways", *PHOTO_TAGS)   # upside-down, sideways: recorded only
 TAG_THRESHOLD = 0.35
 COLUMNS = ["id", *TAGS, "gutters_v", "gutters_h", "excluded"]
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
@@ -113,13 +116,16 @@ def gutter_lines(img: np.ndarray) -> tuple[int, int]:
 
 
 def is_excluded(tags: dict, gutters: tuple[int, int], split: bool = False) -> str:
-    """Why the image is a comic page or collage ("" when it is kept). Gutters exclude at
+    """Why the image is a comic page, collage or photo ("" when it is kept). Gutters exclude at
     2 lines on one axis, 1 on each, or one vertical line splitting two side-by-side
     panels (`split`; a lone horizontal line is more often a horizon)."""
     hot = [(tags.get(t, 0.0), t) for t in LAYOUT_TAGS if tags.get(t, 0.0) >= TAG_THRESHOLD]
     if hot:
         score, tag = max(hot)
         return f"{tag} {score:.2f}"
+    for tag, limit in PHOTO_TAGS.items():
+        if tags.get(tag, 0.0) >= limit:
+            return f"photo ({tag} {tags[tag]:.2f})"
     v, h = gutters
     if v >= 2 or h >= 2 or (v >= 1 and h >= 1):
         return f"gutters {v}v {h}h"

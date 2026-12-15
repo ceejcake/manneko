@@ -126,6 +126,12 @@ class GutterTest(unittest.TestCase):
         self.assertEqual((v, h, split), (0, 1, False))
         self.assertEqual(is_excluded({}, (v, h), split), "")
 
+    def test_photo_rule(self):
+        self.assertEqual(is_excluded({"realistic": 0.87}, (0, 0)), "photo (realistic 0.87)")
+        self.assertEqual(is_excluded({"realistic": 0.29}, (0, 0)), "")
+        self.assertEqual(is_excluded({"comic": 0.9, "realistic": 0.9}, (0, 0)), "comic 0.90")
+        self.assertIn("realistic", layout.COLUMNS)
+
     def test_tag_threshold(self):
         self.assertNotEqual(is_excluded({"comic": 0.36}, (0, 0)), "")
         self.assertEqual(is_excluded({"comic": 0.34, "upside-down": 0.9}, (0, 0)), "")
