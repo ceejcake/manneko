@@ -85,7 +85,8 @@ class PoseService:
 
         with self._detector_lock:
             if self.turns:
-                faces = ep.detect_faces(self.detector, img, True, self.min_face_score)
+                faces = ep.detect_faces(self.detector, img, True, self.min_face_score,
+                                        landmark_min_score=self.min_score)
             else:
                 faces = self.detector(img)
 

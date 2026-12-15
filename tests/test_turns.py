@@ -164,16 +164,168 @@ class DetectFacesTest(unittest.TestCase):
 
     def test_turned_winner_over_weak_upright_is_appended(self):
         # The beaten upright reading is below min_score, so it had no index: append the turned face.
-        faces = {0: [((10, 10, 60, 60), .3, np.zeros((28, 3)))],
-                 180: [((10, 10, 60, 60), .9, np.zeros((28, 3)))]}
+        faces = {0: [((10, 10, 60, 60), .3, confident_kps())],
+                 180: [((10, 10, 60, 60), .9, confident_kps())]}
         out = ep.detect_faces(FakeDetector(self.w, self.h, faces), self.img, turns=True, min_score=.5)
         self.assertEqual([f["turn"] for f in out], [180])
 
     def test_margin_uses_unfiltered_upright_score(self):
-        faces = {0: [((10, 10, 60, 60), .45, np.zeros((28, 3)))],
-                 90: [((10, 10, 60, 60), .6, np.zeros((28, 3)))]}
-        out = ep.detect_faces(FakeDetector(self.w, self.h, faces), self.img, turns=True, min_score=.5)
+        # Upright .65 is below min_score .7 but still the rival: the turned .82 is not .2 above it.
+        faces = {0: [((10, 10, 60, 60), .65, confident_kps())],
+                 90: [((10, 10, 60, 60), .82, confident_kps())]}
+        out = ep.detect_faces(FakeDetector(self.w, self.h, faces), self.img, turns=True, min_score=.7)
         self.assertEqual(out, [])
+
+
+def confident_kps(score=.9):
+    """28 keypoints that semantic_points turns into 7 named points (all at one spot, so no eye corners)."""
+    return np.full((28, 3), float(score))
+
+
+def few_kps():
+    """Only the nose and the chin are confident: 2 named points."""
+    kps = np.zeros((28, 3))
+    kps[[ep.NOSE, ep.CHIN], 2] = .9
+    return kps
+
+
+class TurnFloorTest(unittest.TestCase):
+    """A turned reading takes part only with det score >= TURN_MIN_SCORE and
+    >= TURN_MIN_POINTS confident named landmarks in its turned view."""
+
+    def setUp(self):
+        self.w, self.h = 300, 200
+        self.img = np.zeros((self.h, self.w, 3), np.uint8)
+        self.img[0, 0] = (0, 0, 255)
+        self.a, self.b = (50, 50, 100, 100), (180, 100, 240, 160)
+
+    def _run(self, faces, **kw):
+        return ep.detect_faces(FakeDetector(self.w, self.h, faces), self.img, turns=True, min_score=.5, **kw)
+
+    def test_constants(self):
+        self.assertEqual(ep.TURN_MIN_SCORE, .8)
+        self.assertEqual(ep.TURN_MIN_POINTS, 5)
+        self.assertEqual(len(ep.semantic_points(confident_kps(), .3)), 7)
+        self.assertEqual(len(ep.semantic_points(few_kps(), .3)), 2)
+
+    def test_few_landmarks_neither_replaces_nor_appends(self):
+        faces = {0: [(self.a, .6, confident_kps())],
+                 180: [(self.a, .95, few_kps())],       # would beat the upright .6
+                 90: [(self.b, .95, few_kps())]}        # turned only
+        out = self._run(faces)
+        self.assertEqual([f["turn"] for f in out], [0])
+        self.assertAlmostEqual(float(out[0]["bbox"][4]), .6)
+
+    def test_low_score_is_dropped(self):
+        faces = {0: [(self.a, .5, confident_kps())],
+                 180: [(self.a, .75, confident_kps())],  # .2 above the upright, but under the floor
+                 270: [(self.b, .75, confident_kps())]}
+        out = self._run(faces)
+        self.assertEqual([f["turn"] for f in out], [0])
+        self.assertAlmostEqual(float(out[0]["bbox"][4]), .5)
+
+    def test_confident_turned_faces_still_count(self):
+        faces = {0: [(self.a, .6, confident_kps())],
+                 180: [(self.a, .9, confident_kps())],
+                 90: [(self.b, .9, confident_kps())]}
+        out = self._run(faces)
+        self.assertEqual([f["turn"] for f in out], [180, 90])
+
+    def test_junk_reading_does_not_hide_a_good_one(self):
+        # The same head at two turns: the junk (few landmarks) scores higher, the real one must survive.
+        faces = {90: [(self.b, .97, few_kps())], 270: [(self.b, .9, confident_kps())]}
+        self.assertEqual([f["turn"] for f in self._run(faces)], [270])
+
+    def test_landmark_min_score_is_used(self):
+        faces = {180: [(self.a, .9, confident_kps(.5))]}
+        self.assertEqual([f["turn"] for f in self._run(faces)], [180])
+        self.assertEqual(self._run(faces, landmark_min_score=.6), [])
+
+    def test_upright_faces_are_not_floored(self):
+        faces = {0: [(self.a, .55, few_kps())]}
+        self.assertEqual([f["turn"] for f in self._run(faces)], [0])
+
+    def test_analyze_passes_landmark_min_score(self):
+        w = h = 400
+        img = np.zeros((h, w, 3), np.uint8)
+        img[0, 0] = (0, 0, 255)
+        faces = {180: [((50, 50, 150, 150), .9, confident_kps(.5))]}
+        opts = {"turns": True, "adaptive": False, "robust": False, "weighted": False, "min_face_score": .5,
+                "min_score": .6, "focal_scale": 3.0, "show_indices": False, "overlay_dir": None}
+        with mock.patch.dict(ep._WORKER, detector=FakeDetector(w, h, faces), template=ep.DEFAULT_TEMPLATE,
+                             opts=opts):
+            self.assertEqual(ep._analyze(("x.png", "x.png"), img)[1], [])
+
+    def test_app_passes_landmark_min_score(self):
+        from manneko import app
+        img = np.zeros((400, 400, 3), np.uint8)
+        img[0, 0] = (0, 0, 255)
+        faces = {180: [((50, 50, 150, 150), .9, confident_kps(.5))]}
+        service = app.PoseService(FakeDetector(400, 400, faces), dict(ep.DEFAULT_TEMPLATE), .6, .5, 3.0, turns=True)
+        res = service.analyze(cv2.imencode(".png", img)[1].tobytes(), "x.png")
+        self.assertEqual(res["faces"], [])
+
+
+class FuseWrapTest(unittest.TestCase):
+
+    @staticmethod
+    def _solver(roll):
+        from manneko.pose import pose_fusion as pf
+        return {"yaw": "0", "pitch": str(pf.PITCH_BIAS), "roll": str(roll), "n_points": "11", "rel_error": "0.02",
+                "ambiguous": "False", "heur_yaw": "", "det_score": "0.99"}
+
+    def test_roll_across_180(self):
+        from manneko.pose import pose_fusion as pf
+        for s, n in ((179, -179), (-179, 179), (179.8, -177), (-179.8, 177)):
+            f = pf.fuse(self._solver(s), (0., 0., n), 0.)
+            self.assertEqual(f["source"], "both")
+            self.assertTrue(-180 <= f["roll"] <= 180, f"{s}, {n}: {f['roll']}")
+            self.assertGreater(abs(f["roll"]), 178, f"{s}, {n}: {f['roll']}")
+
+    def test_in_range_blend_unchanged(self):
+        from manneko.pose import pose_fusion as pf
+        f = pf.fuse(self._solver(10), (4., 2., 14.), 0.)
+        self.assertAlmostEqual(f["roll"], 10 + .2 * 4)
+        self.assertAlmostEqual(f["yaw"], 2.)
+
+
+class FusePoseTurnTest(unittest.TestCase):
+
+    def _run(self, with_turn):
+        from manneko.pose import fuse_pose
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            fields = ep.RESULT_FIELDS + (["turn"] if with_turn else [])
+            rows = []
+            for face, turn in ((0, 0), (1, 180)):
+                row = {k: "" for k in fields}
+                row.update(image="1.jpg", face=str(face), bbox=f"{face} 0 10 10", yaw="10", pitch="0", roll="0",
+                           n_points="11", rel_error="0.02", det_score="0.99", ambiguous="False")
+                if with_turn:
+                    row["turn"] = str(turn)
+                rows.append(row)
+            write_csv(tmp / "pose_fitted/results.csv", rows, fields)
+            (tmp / "pose_net").mkdir()
+            np.savez(tmp / "pose_net/library.npz", image=np.array(["1.jpg"]), face=np.array(["0"]),
+                     bbox=np.array(["0 0 10 10"]), angles=np.array([[12, 0, 0]], np.float32),
+                     flip_gap=np.array([1.0], np.float32))
+            with redirect_stdout(io.StringIO()):
+                fuse_pose.main(["--data", str(tmp)])
+            with open(tmp / "pose_v2/results.csv", encoding="utf8") as fh:
+                reader = csv.DictReader(fh)
+                return reader.fieldnames, list(reader)
+
+    def test_turn_carried(self):
+        from manneko.pose import fuse_pose
+        fields, rows = self._run(True)
+        self.assertEqual(fields, ep.RESULT_FIELDS + ["turn"] + fuse_pose.EXTRA)
+        self.assertEqual([r["turn"] for r in rows], ["0", "180"])
+
+    def test_without_turn_unchanged(self):
+        from manneko.pose import fuse_pose
+        fields, rows = self._run(False)
+        self.assertEqual(fields, ep.RESULT_FIELDS + fuse_pose.EXTRA)
+        self.assertEqual(len(rows), 2)
 
 
 class TurnColumnTest(unittest.TestCase):

@@ -354,6 +354,10 @@ def heuristic_angles(pts: dict, template: dict) -> tuple[float | None, float | N
 # ---------------------------------------------------------------------------
 
 TURNS = (0, 90, 180, 270)
+# Floor for turned readings. A 500-picture pilot found turned junk (legs, props, dark blobs)
+# with few confident landmarks; the real turned heads scored >= 0.8 with >= 5 named points.
+TURN_MIN_SCORE = 0.8
+TURN_MIN_POINTS = 5
 _ROTATE = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
@@ -425,15 +429,19 @@ def _iou(a, b) -> float:
     return ix * iy / union if union > 0 else 0.
 
 
-def detect_faces(detector, img: np.ndarray, turns: bool, min_score: float, margin: float = 0.2) -> list[dict]:
+def detect_faces(detector, img: np.ndarray, turns: bool, min_score: float, margin: float = 0.2,
+                 landmark_min_score: float = 0.3) -> list[dict]:
     """Faces with score >= min_score, optionally also looked for in the turned picture.
 
     Each face: bbox (original picture, + score), keypoints (in `view`), turn, view (the
     picture the face was found in). Without turns this is the detector's upright list.
-    A turned reading wins its overlap group (IoU > 0.3 with upright readings, in the
-    original picture) only when it scores >= the best upright reading + margin. Faces
-    keep the upright order; a turned winner takes the index of the upright face it
-    beat; faces found only when turned are appended, best first.
+    A turned reading takes part only when it scores >= TURN_MIN_SCORE and has
+    >= TURN_MIN_POINTS named landmarks at landmark_min_score in its view; the rest are
+    dropped first (legs, props and dark blobs read turned). A turned reading wins its
+    overlap group (IoU > 0.3 with upright readings, in the original picture) only when
+    it scores >= the best upright reading + margin. Faces keep the upright order; a
+    turned winner takes the index of the upright face it beat; faces found only when
+    turned are appended, best first.
     """
     raw = detector(img)
     faces = [{**f, "turn": 0, "view": img} for f in raw if f["bbox"][4] >= min_score]
@@ -445,7 +453,8 @@ def detect_faces(detector, img: np.ndarray, turns: bool, min_score: float, margi
         view = turn_image(img, turn)
         for f in detector(view):
             score = float(f["bbox"][4])
-            if score >= min_score:
+            if (score >= max(min_score, TURN_MIN_SCORE)
+                    and len(semantic_points(f["keypoints"], landmark_min_score)) >= TURN_MIN_POINTS):
                 box = np.array([*box_back(f["bbox"], turn, w, h), score])
                 candidates.append({**f, "bbox": box, "turn": turn, "view": view})
     # The same head often shows up at several turns: keep its best turned reading.
@@ -624,7 +633,7 @@ def _analyze(job: tuple[str, str], img: np.ndarray | None = None) -> tuple[str, 
     if img is None:
         return key, None
     turns = o.get("turns", False)
-    faces = detect_faces(_WORKER["detector"], img, turns, o["min_face_score"])
+    faces = detect_faces(_WORKER["detector"], img, turns, o["min_face_score"], landmark_min_score=o["min_score"])
     K = camera_matrix(img.shape[1], img.shape[0], o["focal_scale"])
     overlay = img
     out_name = key.replace("/", "__").rsplit(".", 1)[0] + ".png"
