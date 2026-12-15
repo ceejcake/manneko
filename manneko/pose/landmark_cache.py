@@ -158,6 +158,22 @@ def library_faces(data: Path) -> list[tuple[str, str, str]]:
     return list(seen)
 
 
+def library_turns(data: Path) -> dict[tuple[str, str, str], int]:
+    """(file, face, bbox) -> the turn (degrees) estimate_pose --turns found the face at.
+
+    pose_fitted's reading first, then pose's. A missing column or an empty value is 0, and
+    faces in neither CSV are left out (callers treat them as 0)."""
+    turns: dict[tuple[str, str, str], int] = {}
+    for path in (data / "pose_fitted/results.csv", data / "pose/results.csv"):
+        if path.exists():
+            with path.open(encoding="utf8") as fh:
+                for r in csv.DictReader(fh):
+                    if r.get("bbox"):
+                        turn = int(float(r["turn"])) if r.get("turn") else 0
+                        turns.setdefault((r["image"].replace("\\", "/"), str(r["face"]), r["bbox"]), turn)
+    return turns
+
+
 def run_grouped(lm: Landmarker, groups: list[tuple[Path, list]], chunk: int = 24, threads: int = 6):
     """groups: [(image path, [boxes])]. Yields (group index, kps, rots, (h, w)) with images decoded in threads."""
     with ThreadPoolExecutor(threads) as ex:

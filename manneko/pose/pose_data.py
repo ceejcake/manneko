@@ -69,8 +69,12 @@ def do_real(args) -> None:
             if n % 2000 == 0 or n == len(files):
                 print(f"  {n}/{len(files)} images  {n / (time.time() - start):.0f} img/s", flush=True)
     arr.flush()
+    # The turn each face was found at (estimate_pose --turns): pose_net predict looks at
+    # turned crops upright first. 0 for upright faces and libraries measured without turns.
+    known = lc.library_turns(args.data)
+    turn = np.array([known.get(k, 0) for k in faces], dtype=np.int16)
     np.savez(out / "real_index.npz", image=np.array([f for f, _, _ in faces]), face=np.array([f for _, f, _ in faces]),
-             bbox=np.array([b for _, _, b in faces]), ok=ok)
+             bbox=np.array([b for _, _, b in faces]), ok=ok, turn=turn)
     print(f"{int(ok.sum()):,}/{len(faces):,} crops -> {out / 'real.npy'}")
 
 

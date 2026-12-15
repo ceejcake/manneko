@@ -11,5 +11,5 @@ if not exist "%PY%" (
     exit /b 1
 )
 echo Reviewing the HQ library (local only) on port 8008 ...
-"%PY%" -m manneko.app --data data_hq --labels labels_hq --net pose_net_hq --port 8008
+"%PY%" -m manneko.app --data data_hq --labels labels_hq --net pose_net_hq --port 8008 --turns
 pause

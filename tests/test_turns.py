@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -265,6 +266,196 @@ class AnalyzeTest(unittest.TestCase):
         turned = self._rows(faces, turns=True)
         self.assertEqual([r.pop("turn") for r in turned], [0])
         self.assertEqual(plain, turned)
+
+
+# ---------------------------------------------------------------------------
+# Task 3: the turn through crops, the network, and the app
+# ---------------------------------------------------------------------------
+
+def write_csv(path, rows, fields):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+
+
+class IndexTurnTest(unittest.TestCase):
+
+    def _index(self, fitted, plain=None):
+        import argparse
+        from manneko.pose import pose_data
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "images").mkdir()
+            for name in ("a.png", "b.png"):
+                cv2.imwrite(str(data / "images" / name), np.full((120, 160, 3), 90, np.uint8))
+            fields = ["image", "face", "bbox"] + (["turn"] if "turn" in fitted[0] else [])
+            write_csv(data / "pose_fitted/results.csv", fitted, fields)
+            if plain is not None:
+                write_csv(data / "pose/results.csv", plain, list(plain[0]))
+            with redirect_stdout(io.StringIO()):
+                pose_data.do_real(argparse.Namespace(data=data))
+            with np.load(data / "crops/real_index.npz") as z:
+                return {k: z[k] for k in z.files}
+
+    def test_index_turn(self):
+        fitted = [{"image": "a.png", "face": 0, "bbox": "10 10 50 50", "turn": 0},
+                  {"image": "a.png", "face": 1, "bbox": "60 20 100 60", "turn": 180},
+                  {"image": "b.png", "face": 0, "bbox": "20 20 70 70", "turn": ""},
+                  {"image": "b.png", "face": 1, "bbox": "80 30 120 70", "turn": 270}]
+        # pose/results.csv: one face only there (turn 90), one disagreeing with pose_fitted (fitted wins).
+        plain = [{"image": "b.png", "face": 1, "bbox": "80 30 120 70", "turn": 90},
+                 {"image": "b.png", "face": 2, "bbox": "5 60 35 90", "turn": 90}]
+        z = self._index(fitted, plain)
+        self.assertEqual(list(z["image"]), ["a.png", "a.png", "b.png", "b.png", "b.png"])
+        self.assertEqual(z["turn"].tolist(), [0, 180, 0, 270, 90])
+        self.assertTrue(np.issubdtype(z["turn"].dtype, np.integer))
+
+    def test_index_without_turn_column(self):
+        fitted = [{"image": "a.png", "face": 0, "bbox": "10 10 50 50"},
+                  {"image": "b.png", "face": 0, "bbox": "20 20 70 70"}]
+        z = self._index(fitted)
+        self.assertEqual(z["turn"].tolist(), [0, 0])
+        self.assertTrue(z["ok"].all())
+
+
+class IdentityModel:
+    """A stub network: every view gets the identity rotation."""
+
+    def eval(self):
+        return self
+
+    def __call__(self, v):
+        import torch
+        return torch.eye(3).expand(len(v), 3, 3).clone()
+
+
+class MarkerModel:
+    """A stub network that reads the head's roll from a white dot that sits above the face centre
+    when the head is upright: roll = how far the dot is turned clockwise on screen. Records what it saw."""
+
+    def __init__(self):
+        self.seen = []
+
+    def eval(self):
+        return self
+
+    def __call__(self, v):
+        import torch
+        from manneko.pose import pose_net as pn
+        mask = (v[:, 0] > 0.5).float()                     # normalised: white = 1, grey ~ 0
+        n, hgt, wid = mask.shape
+        ys = torch.arange(hgt, dtype=torch.float32).view(1, -1, 1) - (hgt - 1) / 2
+        xs = torch.arange(wid, dtype=torch.float32).view(1, 1, -1) - (wid - 1) / 2
+        total = mask.sum((1, 2)).clamp(min=1)
+        dx, dy = (mask * xs).sum((1, 2)) / total, (mask * ys).sum((1, 2)) / total
+        roll = torch.atan2(dx, -dy)
+        self.seen.append(torch.rad2deg(roll))
+        return pn.roll_matrix(roll)
+
+
+def wrap(a):
+    return (np.asarray(a) + 180) % 360 - 180
+
+
+class PredictTurnTest(unittest.TestCase):
+
+    def test_predict_turn_seed(self):
+        from manneko.pose import pose_net as pn
+        crops = np.full((3, 256, 256, 3), 127, np.uint8)
+        plain_r, plain_g = pn.predict(IdentityModel(), crops, "cpu")
+        none_r, none_g = pn.predict(IdentityModel(), crops, "cpu", turn_deg=None)
+        zero_r, zero_g = pn.predict(IdentityModel(), crops, "cpu", turn_deg=np.zeros(3, int))
+        for r, g in ((none_r, none_g), (zero_r, zero_g)):
+            np.testing.assert_array_equal(r, plain_r)
+            np.testing.assert_array_equal(g, plain_g)
+        r, _ = pn.predict(IdentityModel(), crops, "cpu", turn_deg=np.array([180, 0, 90]))
+        ang = pn.matrix_to_angles_np(r)
+        self.assertAlmostEqual(abs(ang[0, 2]), 180, delta=1e-3)
+        np.testing.assert_allclose(ang[1], [0, 0, 0], atol=1e-4)
+        self.assertAlmostEqual(ang[2, 2], -90, delta=1e-3)   # roll = -turn, as estimate_pose's pose_back
+
+    def test_turned_crop_is_seen_upright(self):
+        """A crop physically turned with cv2.rotate, predicted with the turn estimate_pose would report
+        for it: the network's first look is upright and the result is the head's roll in the picture."""
+        from manneko.pose import pose_net as pn
+        upright = np.full((256, 256, 3), 127, np.uint8)
+        cv2.circle(upright, (128, 78), 12, (255, 255, 255), -1)   # dot above the centre
+        undo = {0: None, 90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_CLOCKWISE}
+        for turn, code in undo.items():
+            picture = upright if code is None else cv2.rotate(upright, code)
+            # estimate_pose finds this head at `turn`: the picture turned by it is upright.
+            np.testing.assert_array_equal(ep.turn_image(picture, turn), upright)
+            model = MarkerModel()
+            r, _ = pn.predict(model, picture[None], "cpu", turn_deg=np.array([turn]))
+            self.assertLess(abs(float(model.seen[0][0])), 2, f"turn {turn}: first look not upright")
+            roll = pn.matrix_to_angles_np(r)[0, 2]
+            self.assertAlmostEqual(float(wrap(roll + turn)), 0, delta=2, msg=f"turn {turn}")
+            # The same as finding the tilt without the hint.
+            r0, _ = pn.predict(MarkerModel(), picture[None], "cpu")
+            self.assertAlmostEqual(float(wrap(pn.matrix_to_angles_np(r0)[0, 2] - roll)), 0, delta=2)
+
+
+class AppTurnsTest(unittest.TestCase):
+    """PoseService.analyze with --turns: a turned face comes back in the original picture."""
+
+    W = H = 400
+
+    def _analyze(self, faces, turns):
+        from manneko import app
+        img = np.zeros((self.H, self.W, 3), np.uint8)
+        img[0, 0] = (0, 0, 255)
+        det = FakeDetector(self.W, self.H, faces)
+        service = app.PoseService(det, dict(ep.DEFAULT_TEMPLATE), .3, .5, 3.0, turns=turns)
+        return service.analyze(cv2.imencode(".png", img)[1].tobytes(), "x.png")
+
+    def test_turned_face_lines_up(self):
+        box, score, seen = AnalyzeTest._face(None, 20, 5, 175, 180, .95)
+        res = self._analyze({180: [(box, score, seen)]}, turns=True)
+        self.assertEqual(len(res["faces"]), 1)
+        f = res["faces"][0]
+        self.assertEqual(f["turn"], 180)
+        np.testing.assert_allclose(f["bbox"], box, atol=1e-6)
+        kps = np.array(f["keypoints"])
+        # 180 is its own inverse, so the test's own helper maps the turned points back.
+        original = np.c_[turn_points(seen[:, :2], 180, self.W, self.H), seen[:, 2]]
+        np.testing.assert_allclose(kps, original, atol=1e-6)
+        self.assertTrue((kps[:, 0] >= box[0] - 1).all() and (kps[:, 0] <= box[2] + 1).all())
+        p = f["pose"]
+        np.testing.assert_allclose([p["yaw"], p["pitch"], p["roll"]], [20, 5, 175], atol=2)
+        self.assertAlmostEqual(float(wrap(f["heuristic"]["roll"] - 175)), 0, delta=5)
+        # The sphere: R, t with the response's K put the template points onto the returned points.
+        K = np.array(res["K"])
+        names = list(f["points"])
+        obj = np.array([res["template"][n] for n in names], float)
+        proj = cv2.projectPoints(obj, cv2.Rodrigues(np.array(p["R"]))[0], np.array(p["t"]), K, None)[0][:, 0]
+        pts = np.array([f["points"][n] for n in names])
+        self.assertLess(np.median(np.linalg.norm(proj - pts, axis=1)), 3)
+        # Without --turns the upside-down face is not found, as before.
+        self.assertEqual(self._analyze({180: [(box, score, seen)]}, turns=False)["faces"], [])
+
+    def test_upright_response_unchanged_by_turns(self):
+        up = AnalyzeTest._face(None, 10, 0, 5, 0, .9)
+        plain = self._analyze({0: [up]}, turns=False)
+        turned = self._analyze({0: [up]}, turns=True)
+        self.assertNotIn("turn", plain["faces"][0])
+        self.assertEqual([f.pop("turn") for f in turned["faces"]], [0])
+        self.assertEqual(json.dumps(plain, sort_keys=True), json.dumps(turned, sort_keys=True))
+
+
+class MeasureTurnsTest(unittest.TestCase):
+
+    def test_measure_passes_turns(self):
+        from manneko.pipeline import hq
+        calls = []
+        with mock.patch.object(hq, "_run_step", lambda name, args: calls.append((name, [str(a) for a in args]))), \
+                mock.patch.object(hq, "_select", lambda *a: None), redirect_stdout(io.StringIO()):
+            hq.measure(Path(tempfile.gettempdir()) / "nope", "pose_net_hq")
+        est = [a for name, a in calls if name.startswith("estimate_pose")]
+        self.assertEqual(len(est), 2)
+        for a in est:
+            self.assertIn("--turns", a)
 
 
 if __name__ == "__main__":

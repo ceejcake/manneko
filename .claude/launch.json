@@ -30,7 +30,7 @@
     {
       "name": "hq-review",
       "runtimeExecutable": "C:\\Users\\ceejc\\head-angle-ref\\.venv-gpu\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "manneko.app", "--no-browser", "--data", "data_hq", "--labels", "labels_hq", "--net", "pose_net_hq", "--port", "8008"],
+      "runtimeArgs": ["-m", "manneko.app", "--no-browser", "--data", "data_hq", "--labels", "labels_hq", "--net", "pose_net_hq", "--port", "8008", "--turns"],
       "port": 8008
     },
     {

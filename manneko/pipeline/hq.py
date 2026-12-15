@@ -426,7 +426,9 @@ def measure(data, net):
     data = Path(data).resolve()
     template = ROOT / "data" / "template_fitted.json"
     _run_step("tag", ["-m", "manneko.pipeline.hq", "tag", "--data", data])
-    est = ["-m", "manneko.pose.estimate_pose", data / "images"]
+    # --turns: upside-down and sideways faces too. An output folder measured without it
+    # is refused by estimate_pose; move it aside and remeasure.
+    est = ["-m", "manneko.pose.estimate_pose", data / "images", "--turns"]
     _run_step("estimate_pose", est + ["-o", data / "pose", "--no-overlays"])
     _run_step("estimate_pose (fitted)", est + [
         "-o", data / "pose_fitted", "--no-overlays", "--template", template])

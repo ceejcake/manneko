@@ -523,12 +523,17 @@ def tilt_of(r: torch.Tensor) -> torch.Tensor:
 
 
 @torch.inference_mode()
-def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0):
+def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0,
+            turn_deg: np.ndarray | None = None):
     """Rotation per crop (averaged with the mirrored view) and the angle between the two views.
 
     The network mostly saw upright heads, so a strongly tilted or sideways head is first
     measured roughly, then the crop is turned upright by that tilt and measured again
     (`straighten` rounds), and the turn is added back to the result.
+
+    turn_deg: per crop, the turn (degrees, clockwise) estimate_pose --turns found the face at,
+    i.e. the turn of the picture that shows the head upright. Those crops get their first look
+    already turned by it, as if a straighten round had found a lean of -turn. None or 0 = as before.
     """
     model.eval()
     fl = FLIP.to(device)
@@ -554,11 +559,28 @@ def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt
             a = c[..., 3:].float() / 255
             c = (c[..., :3].float() * a + 235 * (1 - a)).to(torch.uint8)
         x = c.permute(0, 3, 1, 2).float()
-        r, gap = look(x, None)
-        turned = torch.zeros(len(x), device=device)       # how far each crop has been turned back so far
+        seed = None
+        if turn_deg is not None:
+            t = torch.as_tensor(np.asarray(turn_deg[s:s + batch], dtype=np.float32), device=device)
+            if (t != 0).any():
+                seed = torch.deg2rad(t)
+        if seed is None:
+            r, gap = look(x, None)
+            turned = torch.zeros(len(x), device=device)   # how far each crop has been turned back so far
+            seeded = None
+        else:
+            # A face found at turn T leans -T in the picture: turn the content by T to see it upright,
+            # then R_original = Rz(-T) R_upright, exactly as a straighten round with lean = -T.
+            seeded = seed != 0
+            r, gap = look(x, seed)
+            r[seeded] = torch.bmm(roll_matrix(-seed[seeded]), r[seeded])
+            turned = -seed
         for round_ in range(straighten):
             lean = tilt_of(r)                              # of the head in the original picture
-            todo = (lean - turned).abs() > math.radians(min_tilt)
+            off = lean - turned
+            if seeded is not None:
+                off = torch.where(seeded, wrap_rad(off), off)   # a lean of +180 vs a turn of -180 is no gap
+            todo = off.abs() > math.radians(min_tilt)
             if round_:
                 # A second look only for heads that were far from upright: their first, rough
                 # reading is the least reliable. Mild tilts are fine after one turn.
@@ -845,7 +867,11 @@ def main() -> None:
         evaluate(model, device, load_real(), load_synth(names=HOLDOUT_MODELS))
         return
     real = load_real()
-    rots, gap = predict(model, real["crops"], device)
+    idx = real["index"]
+    turn = idx["turn"] if "turn" in idx.files else None   # faces found turned (estimate_pose --turns)
+    if turn is not None and turn.any():
+        print(f"{int((turn != 0).sum()):,} turned faces: first look turned upright", flush=True)
+    rots, gap = predict(model, real["crops"], device, turn_deg=turn)
     (DATA / "pose_net").mkdir(exist_ok=True)
     np.savez_compressed(DATA / "pose_net/library.npz", image=real["index"]["image"], face=real["index"]["face"],
                         bbox=real["index"]["bbox"], rot=rots.astype(np.float32), flip_gap=gap.astype(np.float32),

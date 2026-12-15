@@ -51,9 +51,12 @@ CONTENT_TYPES = {
 
 class PoseService:
     def __init__(self, detector, template: dict, min_score: float, min_face_score: float,
-                 focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None):
+                 focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None,
+                 turns=False):
         # network: (model, device) from pose_net.load_model, or None for the solver alone.
+        # turns: also look for upside-down and sideways faces (estimate_pose --turns).
         self.network = network
+        self.turns = turns
         self.adaptive = adaptive
         self.robust = robust
         self.weighted = weighted
@@ -81,19 +84,33 @@ class PoseService:
             self._uploads.popitem(last=False)
 
         with self._detector_lock:
-            faces = self.detector(img)
+            if self.turns:
+                faces = ep.detect_faces(self.detector, img, True, self.min_face_score)
+            else:
+                faces = self.detector(img)
 
         h, w = img.shape[:2]
         K = ep.camera_matrix(w, h, self.focal_scale)
-        out = []
+        out, face_turns = [], []
         for face in faces:
             bbox = face["bbox"]
             det_score = float(bbox[4]) if len(bbox) > 4 else 1.0
             if det_score < self.min_face_score:
                 continue
+            turn = face.get("turn", 0)
+            # A turned face is solved in the picture it was found in (as estimate_pose's _analyze),
+            # then its points and pose are mapped back to the uploaded picture.
+            view_K = ep.camera_matrix(face["view"].shape[1], face["view"].shape[0], self.focal_scale) if turn else K
             pts = ep.semantic_points(face["keypoints"], self.min_score)
-            pose = ep.solve_pose(pts, self.template, K, weighted=self.weighted, robust=self.robust, adaptive=self.adaptive)
+            pose = ep.solve_pose(pts, self.template, view_K, weighted=self.weighted, robust=self.robust,
+                                 adaptive=self.adaptive)
             h_yaw, h_roll = ep.heuristic_angles(pts, self.template)
+            keypoints = face["keypoints"]
+            if turn:
+                pose = ep.pose_back(pose, turn) if pose else None
+                h_yaw, h_roll = ep.heuristic_back(h_yaw, h_roll, turn)
+                keypoints = ep.points_back(keypoints, turn, w, h)
+                pts = {name: (ep.points_back(p[None], turn, w, h)[0], score) for name, (p, score) in pts.items()}
             weights = {}
             if pose and (self.robust or "height" in pose):
                 weights = pose["weights"]
@@ -102,7 +119,7 @@ class PoseService:
             entry = {
                 "bbox": [float(v) for v in bbox[:4]],
                 "det_score": det_score,
-                "keypoints": face["keypoints"].astype(float).tolist(),
+                "keypoints": keypoints.astype(float).tolist(),
                 "robust": self.robust,
                 "weights": weights,
                 "points": {name: p.tolist() for name, (p, _) in pts.items()},
@@ -123,10 +140,13 @@ class PoseService:
             if pose and "height" in pose:
                 entry["height"] = pose["height"]
                 entry["template"] = ep.scaled_template(self.template, pose["height"])
+            if self.turns:
+                entry["turn"] = turn
             out.append(entry)
+            face_turns.append(turn)
 
         if self.network is not None and out:
-            self._combine(img, out)
+            self._combine(img, out, face_turns if any(face_turns) else None)
 
         return {
             "sha1": sha1,
@@ -137,11 +157,12 @@ class PoseService:
             "faces": out,
         }
 
-    def _combine(self, img, entries) -> None:
+    def _combine(self, img, entries, face_turns=None) -> None:
         """Second opinion from the pose network, then one combined pose per face (pose_fusion).
 
         The combined angles replace entry["pose"]'s yaw/pitch/roll, so the checker starts from
         them; the solver's and the network's own angles are kept beside it for display.
+        face_turns: per entry, the turn the face was found at (--turns), or None.
         """
         from manneko.pose import pose_data
         from manneko.pose import pose_fusion
@@ -164,7 +185,8 @@ class PoseService:
                 from manneko.pose import pose_v4
                 angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
             else:
-                rots, gaps = pose_net.predict(model, crops, device)
+                rots, gaps = pose_net.predict(model, crops, device,
+                                              turn_deg=None if face_turns is None else np.array(face_turns))
                 angles = pose_net.matrix_to_angles_np(rots)
         for i, (e, row, net, gap) in enumerate(zip(entries, rows, angles, gaps)):
             solver = e["pose"]
@@ -1098,6 +1120,8 @@ def main() -> None:
     ap.add_argument("--no-detector", action="store_true",
                     help="skip loading the detector (reference browser only; starts instantly)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
+    ap.add_argument("--turns", action="store_true",
+                    help="also find upside-down and sideways faces (detect at 0/90/180/270 degrees)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
@@ -1136,7 +1160,8 @@ def main() -> None:
         detector = create_detector(args.detector, device=device)
         network = load_network(device) if not (args.no_network or args.solver_only) else None
 
-    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale, weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network)
+    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale, weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network,
+                          turns=args.turns)
     library = RefLibrary(args.data.resolve(), fitted)
     queue = LabelQueue(args.data.resolve(), LABEL_DIR, fitted)
     queue.library = library
