@@ -335,8 +335,19 @@ def detail_index(data_dir):
     if not path.exists():
         return {}
     with path.open(encoding="utf8") as fh:
-        return {(r["file"], r["bbox"]): (int(r["pixels"]), float(r["share"]), float(r["detail"]))
+        return {(r["file"], r["bbox"]): (int(r["pixels"]), float(r["share"]), float(r["detail"]),
+                                         float(r["sharpness"]) if r.get("sharpness") else None)
                 for r in csv.DictReader(fh)}
+
+
+# Faces this soft (Laplacian variance at 256 px, scan_detail.sharpness) are hidden from the
+# queues and the browser: upscaled or smeared crops. Below 40 held 58% of the faces skipped
+# in Keep / skip and 3 of 41 kept ones. Older face_detail.csv files have no sharpness.
+BLUR_FLOOR = 40
+
+
+def too_blurry(metrics) -> bool:
+    return bool(metrics) and len(metrics) > 3 and metrics[3] is not None and metrics[3] < BLUR_FLOOR
 
 
 def assess_pose(row):
@@ -388,7 +399,7 @@ def quality_predictions(data_dir) -> dict:
 def assess_detail(metrics):
     if not metrics:
         return "unknown"
-    pixels, share, detail = metrics
+    pixels, share, detail = metrics[:3]
     if pixels < 120 or share < 1.5 or detail < 10:
         return "limited"
     if pixels >= 220 and share >= 5 and detail >= 14:
@@ -488,6 +499,8 @@ class RefLibrary:
                         evidence = fit or original.get(identity)
                         confidence, reasons = assess_pose(evidence)
                         metrics = details.get((identity[0], identity[2]))
+                        if too_blurry(metrics):
+                            continue
                         if fit:
                             r.update(yaw=fit["yaw"], pitch=fit["pitch"], roll=fit["roll"],
                                      fit_error=fit["rel_error"])
@@ -681,7 +694,8 @@ class LabelQueue:
         """All measured dataset faces with a priority score, reloaded when results.csv changes."""
         if not self.results_path.exists():
             return {}
-        mtime = modified(self.results_path), modified(self.fitted), modified(self.layout_path)
+        detail_path = self.layout_path.with_name("face_detail.csv")
+        mtime = modified(self.results_path), modified(self.fitted), modified(self.layout_path), modified(detail_path)
         if mtime == self._mtime:
             return self._faces
 
@@ -698,6 +712,7 @@ class LabelQueue:
 
         poses = fitted_rows(self.fitted)
         excluded = excluded_ids(self.layout_path.parent)   # comic pages and collages (layout.csv)
+        details = detail_index(self.layout_path.parent)
         faces, left_out = {}, []
         for r in latest.values():
             file = r["image"].replace("\\", "/")
@@ -706,7 +721,7 @@ class LabelQueue:
                 continue
             if (num(r["det_score"]) or 0) < self.MIN_FACE_SCORE:
                 continue
-            if int(stem) in excluded:
+            if int(stem) in excluded or too_blurry(details.get((Path(file).name, r["bbox"]))):
                 # kept out of the queue only; the shuffle below still counts it, so the
                 # random order of the other faces does not move when an image is excluded
                 left_out.append(f"{int(stem)}_{int(r['face'])}")

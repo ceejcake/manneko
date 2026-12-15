@@ -667,7 +667,7 @@ function openViewer(i) {
     <div class="v-conf"><span class="sw sw-${band}"></span>${band[0].toUpperCase() + band.slice(1)} pose confidence · ${r.detail} reference quality</div>
     ${r.profile_points ? `<p class="note">Profile estimate from ${r.profile_points} visible landmarks. The angle may be less precise.</p>` : ""}`;
   $("viewer-diag").innerHTML = `<div>Pose confidence ${r.confidence}/100${r.reasons.length ? " · " + escapeHtml(r.reasons.join(" · ")) : ` · ${r.points ?? "?"} landmarks`}</div>
-    ${r.metrics ? `<div>${r.metrics[0]} px short side · ${r.metrics[1]}% of image · edge score ${r.metrics[2].toFixed(1)}</div>` : ""}
+    ${r.metrics ? `<div>${r.metrics[0]} px short side · ${r.metrics[1]}% of image · edge score ${r.metrics[2].toFixed(1)}${r.metrics[3] != null ? ` · sharpness ${Math.round(r.metrics[3])}` : ""}</div>` : ""}
     <div>${r.fitted ? "Fitted" : "Original"} template · fit error ${r.fit_error.toFixed(3)}</div>`;
   const review = $("review-face");
   review.hidden = reserved.has(r.key);

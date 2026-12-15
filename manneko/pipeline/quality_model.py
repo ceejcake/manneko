@@ -146,7 +146,8 @@ def load_ratings() -> dict[str, dict[tuple, int]]:
 def detail_metrics() -> dict[tuple, tuple]:
     path = DATA / "face_detail.csv"
     with path.open(encoding="utf8") as fh:
-        return {box_key(r["file"], r["bbox"]): (float(r["pixels"]), float(r["share"]), float(r["detail"]))
+        return {box_key(r["file"], r["bbox"]): (float(r["pixels"]), float(r["share"]), float(r["detail"]),
+                                                float(r["sharpness"]) if r.get("sharpness") else np.nan)
                 for r in csv.DictReader(fh)}
 
 
@@ -172,7 +173,10 @@ def ridge_loo(X: np.ndarray, y: np.ndarray, lams) -> tuple[float, np.ndarray]:
 def features(emb: np.ndarray, metrics: np.ndarray, mu=None, sd=None):
     e = emb.astype(np.float32)
     e /= np.linalg.norm(e, axis=1, keepdims=True) + 1e-6
-    m = np.column_stack([np.log1p(metrics[:, 0]), np.log1p(metrics[:, 1]), metrics[:, 2]])
+    cols = [np.log1p(metrics[:, 0]), np.log1p(metrics[:, 1]), metrics[:, 2]]
+    if metrics.shape[1] > 3:   # sharpness (scan_detail), when the detail scan has it
+        cols.append(np.log1p(metrics[:, 3]))
+    m = np.column_stack(cols)
     if mu is None:
         mu, sd = m.mean(0), m.std(0) + 1e-6
     # The detail measurements get a weight comparable to the whole embedding.
@@ -196,7 +200,10 @@ def do_train(args) -> None:
     keys = [box_key(f, b) for f, b in zip(data["image"], data["bbox"])]
     row_of = {k: i for i, k in enumerate(keys) if data["ok"][i]}
     detail = detail_metrics()
-    metrics = np.array([detail.get(k, (np.nan,) * 3) for k in keys], np.float32)
+    width = max((len(v) for v in detail.values()), default=3)
+    metrics = np.array([detail.get(k, (np.nan,) * width) for k in keys], np.float32)
+    if width > 3 and np.isnan(metrics[:, 3]).all():
+        metrics = metrics[:, :3]   # an old detail scan without sharpness
     # A few crops overflow in half precision and come out as inf/NaN embeddings: leave them out
     # (no prediction) rather than let one NaN spread into the scores.
     finite = np.concatenate([np.isfinite(data["feats"][s:s + 4096].astype(np.float32)).all(1)

@@ -1,4 +1,4 @@
-"""Measure visible face resolution and local edge detail on the portable images."""
+"""Measure visible face resolution, local edge detail and sharpness on the library images."""
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from collections import defaultdict
@@ -32,8 +32,16 @@ def measure(job):
         # Detail proxy at fixed viewing scale. Cap extreme edges to limit isolated lines.
         edge = cv2.Laplacian(small, cv2.CV_32F)
         detail = np.minimum(np.abs(edge), 60).mean()
-        out.append((name, box, pixels, round(share, 2), round(float(detail), 2)))
+        out.append((name, box, pixels, round(share, 2), round(float(detail), 2), sharpness(crop)))
     return out
+
+
+def sharpness(crop) -> float:
+    """Variance of the Laplacian with the face scaled to 256 px: low for soft, upscaled or
+    smeared faces whatever their size. Under BLUR_FLOOR (app.py) a face is hidden."""
+    size = 256
+    c = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA if crop.shape[0] > size else cv2.INTER_CUBIC)
+    return round(float(cv2.Laplacian(c.astype(np.float32), cv2.CV_32F).var()), 1)
 
 
 def main(data=DATA):
@@ -50,7 +58,7 @@ def main(data=DATA):
     tmp = target.with_suffix(".tmp")
     with ThreadPoolExecutor(max_workers=6) as pool, tmp.open("w", newline="", encoding="utf8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["file", "bbox", "pixels", "share", "detail"])
+        writer.writerow(["file", "bbox", "pixels", "share", "detail", "sharpness"])
         for i, rows in enumerate(pool.map(measure, ((data, k, v) for k, v in jobs.items())), 1):
             writer.writerows(rows)
             if i % 5000 == 0:

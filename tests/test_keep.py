@@ -78,5 +78,43 @@ class KeepSkipTest(unittest.TestCase):
         self.assertEqual(overall[qm.box_key("102.jpg", "10 10 50 50")], 0)
 
 
+class BlurTest(KeepSkipTest):
+    """Faces under BLUR_FLOOR sharpness leave the browser and the label queue."""
+
+    def write_detail(self, sharp_101):
+        path = self.data / "face_detail.csv"
+        path.write_text("file,bbox,pixels,share,detail,sharpness\n"
+                        f"101.jpg,10 10 50 50,200,5.0,12.0,{sharp_101}\n"
+                        "102.jpg,10 10 50 50,200,5.0,12.0,300.0\n", encoding="utf-8")
+        later = time.time() + 10
+        os.utime(path, (later, later))
+
+    def test_blurry_face_hidden(self):
+        self.write_detail(12.5)
+        self.assertEqual([r["key"] for r in self.queue.library.refs()], ["102_0"])
+        self.assertEqual(sorted(self.queue._load()), ["102_0"])
+        self.write_detail(app.BLUR_FLOOR)   # at the floor is kept
+        self.assertEqual(sorted(r["key"] for r in self.queue.library.refs()), ["101_0", "102_0"])
+
+    def test_old_detail_file_hides_nothing(self):
+        (self.data / "face_detail.csv").write_text(
+            "file,bbox,pixels,share,detail\n101.jpg,10 10 50 50,200,5.0,1.0\n", encoding="utf-8")
+        self.assertEqual(sorted(r["key"] for r in self.queue.library.refs()), ["101_0", "102_0"])
+
+    def test_scan_writes_sharpness(self):
+        import cv2, numpy as np
+        from manneko.pipeline import scan_detail
+        rng = np.random.default_rng(0)
+        sharp = (rng.random((80, 80, 3)) * 255).astype(np.uint8)
+        soft = cv2.GaussianBlur(sharp, (0, 0), 6)
+        for i, img in ((101, sharp), (102, soft)):
+            cv2.imwrite(str(self.data / "images" / f"{i}.jpg"), img)
+        scan_detail.main(self.data)
+        with open(self.data / "face_detail.csv", encoding="utf-8") as fh:
+            rows = {r["file"]: float(r["sharpness"]) for r in csv.DictReader(fh)}
+        self.assertGreater(rows["101.jpg"], 5 * rows["102.jpg"])   # a 40 px crop is upscaled, so not huge
+        self.assertLess(rows["102.jpg"], app.BLUR_FLOOR)
+
+
 if __name__ == "__main__":
     unittest.main()
