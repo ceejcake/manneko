@@ -691,6 +691,7 @@ function openViewer(i) {
   }
   $("visibility").textContent = hiddenFaces.has(r.key) ? "Restore face" : "Remove & next (X)";
   $("viewer-link").href = r.url || `https://danbooru.donmai.us/posts/${r.id}`;
+  $("viewer-link").textContent = `Open on ${{ danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "X" }[sourceOf(r)] || "the source"}`;
   if (run) $("viewer-angles").textContent = keepMode ? "Keep as a reference? Is the face clear and well shown?"
     : "Rate this face as a drawing reference";
   if (!$("viewer").open) $("viewer").showModal();
