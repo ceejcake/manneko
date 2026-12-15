@@ -47,6 +47,9 @@ data/images_twitter/
 data/pose_twitter/
 # pixiv ranking test (manneko/pipeline/pixiv_ranking.py): local only, never published
 data/pixiv/
+# Twitter likes as a local library (hq import-twitter) and their ratings: never published
+data_twitter/
+labels_twitter/
 data/images_pixiv/
 data/pose_pixiv/
 .wrangler/

@@ -21,6 +21,10 @@ SPLIT_DIST = 8
 MIN_SHORT = 768
 MAX_LONG = 1200
 OSU_BASE = 9_000_000_000
+# Twitter likes (data_twitter): local only, like the HQ library. Numbered below the osu! ids.
+TWITTER = ROOT / "data_twitter"
+TWITTER_LABELS = ROOT / "labels_twitter"
+TWITTER_BASE = 8_000_000_000
 
 
 def dhash(img):
@@ -309,6 +313,48 @@ def import_osu(songs, data, quiet=False):
     write_selection(data)
     if not quiet:
         print("import-osu:", counts)
+    return counts
+
+
+def import_twitter(src, data, quiet=False):
+    """Bring filtered Twitter likes (<tweet id>_<n>.jpg) in as <TWITTER_BASE + n>.jpg.
+
+    The files are hard-linked when the folders share a drive (no copy), copied otherwise.
+    A file already imported (same name in sources.csv) is skipped, so this can be rerun
+    after new likes are added; new ones get the next free ids."""
+    import shutil
+    src, data = Path(src), Path(data)
+    (data / "images").mkdir(parents=True, exist_ok=True)
+    sources_path = data / "sources.csv"
+    sources = _read_rows(sources_path)
+    seen = {r["title"] for r in sources}
+    next_id = max([int(r["id"]) + 1 for r in sources], default=TWITTER_BASE)
+    counts = dict(imported=0, known=0, unreadable=0)
+    for path in sorted(src.glob("*.jpg")):
+        if path.name in seen:
+            counts["known"] += 1
+            continue
+        img = read_image(path)
+        if img is None:
+            counts["unreadable"] += 1
+            continue
+        dest = data / "images" / f"{next_id}.jpg"
+        if dest.exists():
+            dest.unlink()
+        try:
+            os.link(path, dest)
+        except OSError:
+            shutil.copy2(path, dest)
+        tweet = path.stem.split("_")[0]
+        _append_row(sources_path, SOURCE_COLS, {
+            "id": next_id, "source": "twitter", "url": f"https://x.com/i/status/{tweet}",
+            "title": path.name, "dhash": dhash(img), "origin": str(path)})
+        seen.add(path.name)
+        next_id += 1
+        counts["imported"] += 1
+    write_selection(data)
+    if not quiet:
+        print("import-twitter:", counts)
     return counts
 
 
@@ -695,17 +741,26 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
     return entry
 
 
-def train_quality(data: Path, labels: Path) -> None:
-    """Embed the crops once (again only when the crops change), then fit and write predictions."""
+def train_quality(data: Path, labels: Path, also=()) -> None:
+    """One quality model over every library given: embed each library's crops once (again only
+    when its crops change), fit on all their ratings, write each library's predictions."""
     from argparse import Namespace
     from manneko.pipeline import quality_model as qm
-    qm.configure(data, labels)
-    crops = qm.CROPS / "real.npy"
-    if not crops.exists():
-        raise SystemExit(f"{crops} is missing; run `hq measure` first.")
-    if not qm.EMBED.exists() or qm.EMBED.stat().st_mtime < crops.stat().st_mtime:
-        qm.do_embed(Namespace(batch=64))
-    qm.do_train(Namespace(write=True))
+    libs = [(Path(data), Path(labels))]
+    for pair in also:
+        d, sep, l = pair.partition("=")
+        if not sep:
+            raise SystemExit(f"--also wants DATA=LABELS, got {pair!r}")
+        libs.append((Path(d), Path(l)))
+    for d, l in libs:
+        qm.configure(d, l)
+        crops = qm.CROPS / "real.npy"
+        if not crops.exists():
+            raise SystemExit(f"{crops} is missing; measure that library first.")
+        if not qm.EMBED.exists() or qm.EMBED.stat().st_mtime < crops.stat().st_mtime:
+            print(f"== quality: embedding {d}", flush=True)
+            qm.do_embed(Namespace(batch=64))
+    qm.do_train(Namespace(write=True, libs=libs))
 
 
 def main(argv=None):
@@ -721,6 +776,10 @@ def main(argv=None):
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--songs", type=Path, required=True)
     p.set_defaults(fn=lambda a: import_osu(a.songs, a.data))
+    p = sub.add_parser("import-twitter", help="link filtered Twitter likes in as a local library")
+    p.add_argument("src", type=Path, help="folder of <tweet id>_<n>.jpg files")
+    p.add_argument("--data", type=Path, default=TWITTER)
+    p.set_defaults(fn=lambda a: import_twitter(a.src, a.data))
     p = sub.add_parser("tag", help="mark comic pages and collages (layout.csv)")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--batch", type=int, default=16)
@@ -735,7 +794,10 @@ def main(argv=None):
                                        "(Keep / Skip and 1-3); the Keep / skip queue then asks about faces near the 0.7 cut")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--labels", type=Path, default=HQ_LABELS)
-    p.set_defaults(fn=lambda a: train_quality(a.data, a.labels))
+    p.add_argument("--also", action="append", default=[], metavar="DATA=LABELS",
+                   help="another library to learn from and score (repeatable), e.g. "
+                        "the Danbooru data folder and its labels folder")
+    p.set_defaults(fn=lambda a: train_quality(a.data, a.labels, a.also))
     p = sub.add_parser("round", help="fine-tune the branch on the HQ labels, promote it "
                                      "only if it beats the current HQ model on held-out labels")
     p.add_argument("--data", type=Path, default=HQ)

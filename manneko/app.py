@@ -378,6 +378,16 @@ def assess_pose(row):
     return max(0, round(score)), reasons
 
 
+def source_index(data_dir) -> dict:
+    """Image id -> where it came from (pixiv, osu, twitter: sources.csv of a local library).
+    A library without sources.csv is the Danbooru one."""
+    path = data_dir / "sources.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fh:
+        return {r["id"]: r.get("source") or "" for r in csv.DictReader(fh)}
+
+
 def quality_predictions(data_dir) -> dict:
     """(file, bbox) -> predicted overall quality 0 (poor) .. 1 (good), from `hq quality`
     (quality_model.py train --write). Empty until that model has been trained."""
@@ -460,7 +470,7 @@ class RefLibrary:
             return []
         mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
                                      self.data_dir / "post_tags.csv", self.data_dir / "layout.csv",
-                                     self.data_dir / "quality_pred.csv")))
+                                     self.data_dir / "quality_pred.csv", self.data_dir / "sources.csv")))
         if USE_V4:
             labels = self.review_path.with_name("labels.jsonl")
             baseline = self.data_dir / "pose_v2/results.csv"
@@ -473,6 +483,7 @@ class RefLibrary:
                 original = fitted_rows(self.original)
                 details = detail_index(self.data_dir)
                 predicted = quality_predictions(self.data_dir)
+                sources = source_index(self.data_dir)
                 post_tags = post_tag_index(self.data_dir)
                 reviewed = set()
                 if USE_V4:
@@ -512,6 +523,7 @@ class RefLibrary:
                             "points": int(evidence["n_points"]) if evidence else None,
                             "detail": assess_detail(metrics), "metrics": list(metrics) if metrics else None,
                             "qp": predicted.get((identity[0], identity[2])),
+                            "origin": sources.get(str(int(r["id"]))) or "danbooru",
                             "key": f"{int(r['id'])}_{int(r.get('face') or 0)}",
                             "id": int(r["id"]),
                             "yaw": float(r["yaw"]),

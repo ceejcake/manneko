@@ -204,6 +204,7 @@ async function loadRefs() {
   update(true);
   const params = new URLSearchParams(location.search);
   if (refs.length && params.get("quality") === "1") startQuality();
+  fillSourcePicker();
   if (refs.length && params.get("keep") === "1") startKeep();
 }
 
@@ -539,8 +540,17 @@ const KEEP_EDGE = 0.7;
 const KEEP_BAND = 0.15;     // faces scored within this of KEEP_EDGE are the edge cases
 const KEEP_MIN_POOL = 300;  // a narrow band is topped up with the next-nearest faces
 const KEEP_EXPLORE = 5;     // every 5th face is any face, so the model sees the whole range
-// HQ ids: osu! backgrounds are numbered from 9,000,000,000 (hq.py), pixiv artworks below.
-const sourceOf = r => r.id >= 9e9 ? "osu" : "pixiv";
+// Where a face comes from: danbooru, pixiv, osu or twitter (the server's sources.csv).
+const sourceOf = r => r.origin || "danbooru";
+const SOURCE_NAMES = { danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "Twitter" };
+function fillSourcePicker() {
+  const present = [...new Set(refs.map(sourceOf))].sort();
+  const pick = $("keep-source");
+  pick.innerHTML = `<option value="mixed">${present.length > 1 ? "All, taking turns" : "All"}</option>`
+    + (present.length > 1 ? present.map(s => `<option value="${s}">${SOURCE_NAMES[s] || s} only</option>`).join("") : "");
+  const saved = localStorage.getItem("keepSource");
+  pick.value = present.includes(saved) ? saved : "mixed";
+}
 
 function startKeep() {
   const source = $("keep-source").value;
@@ -557,9 +567,9 @@ function startKeep() {
   } else {
     edge = open.filter(r => r.detail === "medium");
   }
-  // Random order inside the edge pool, alternating pixiv and osu! when mixed, with a face
+  // Random order inside the edge pool, taking turns between the sources when mixed, with a face
   // from anywhere every KEEP_EXPLORE-th turn.
-  const bySource = ["pixiv", "osu"].map(k => shuffle(edge.filter(r => sourceOf(r) === k)));
+  const bySource = [...new Set(edge.map(sourceOf))].map(k => shuffle(edge.filter(r => sourceOf(r) === k)));
   const edgeOrder = [];
   for (let i = 0; bySource.some(l => i < l.length); i++)
     for (const l of bySource) if (i < l.length) edgeOrder.push(l[i]);
@@ -611,7 +621,6 @@ function stepQuality() {
 }
 $("quality-run").onclick = startQuality;
 $("keep-run").onclick = startKeep;
-$("keep-source").value = localStorage.getItem("keepSource") || "mixed";
 $("keep-source").onchange = () => { $("keep-source").blur(); startKeep(); };
 $("keep-yes").onclick = () => keepRate("good");
 $("keep-no").onclick = () => keepRate("poor");
@@ -647,7 +656,7 @@ function openViewer(i) {
   if (keepMode) {
     const pick = ratings[r.key];
     $("keep-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · ${keepTally.keep} kept · ${keepTally.skip} skipped`
-      + ` · ${sourceOf(r) === "osu" ? "osu!" : "pixiv"}`
+      + ` · ${SOURCE_NAMES[sourceOf(r)] || sourceOf(r)}`
       + (keepMode === "model" ? ` · model score ${r.qp != null ? r.qp.toFixed(2) : "none"}${run[i].edge ? "" : " (random pick)"}`
         : run[i].edge ? " · medium detail (no quality model yet)" : " · random pick")
       + (pick ? ` · this face: ${pick === "good" ? "kept" : pick === "poor" ? "skipped" : pick}` : "");
