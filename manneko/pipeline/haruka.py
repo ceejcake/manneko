@@ -22,6 +22,7 @@ import csv
 import hashlib
 import json
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,6 +46,7 @@ RATINGS = ("general", "sensitive", "questionable", "explicit")
 COLUMNS = ["id", "model", "rating", *KEY_TAGS, "tags"]
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
 OUT_NAME = "tags_haruka.csv"
+PREFETCH = 4          # batches of images decoded ahead of the GPU
 
 
 def model_version(model_dir: Path = MODEL_DIR) -> str:
@@ -229,9 +231,17 @@ def tag_library(data: Path, batch: int = 16, limit: int | None = None, tagger=No
         writer = csv.DictWriter(fh, fieldnames=COLUMNS)
         if new:
             writer.writeheader()
-        chunks = [todo[i:i + batch] for i in range(0, len(todo), batch)]
-        loaded = pool.map(lambda c: [(p, load_image(p)) for p in c], chunks)
-        for chunk in loaded:
+        chunks = iter([todo[i:i + batch] for i in range(0, len(todo), batch)])
+        pending = deque()                     # images load a few batches ahead, not all at once
+        for c in chunks:
+            pending.append(pool.submit(lambda c=c: [(p, load_image(p)) for p in c]))
+            if len(pending) >= PREFETCH:
+                break
+        while pending:
+            chunk = pending.popleft().result()
+            nxt = next(chunks, None)
+            if nxt is not None:
+                pending.append(pool.submit(lambda c=nxt: [(p, load_image(p)) for p in c]))
             ok = [(p, a) for p, a in chunk if a is not None]
             counts["unreadable"] += len(chunk) - len(ok)
             if not ok:
