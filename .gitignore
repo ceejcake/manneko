@@ -56,3 +56,5 @@ data/pose_pixiv/
 # High-quality library (pixiv + osu! backgrounds): local only, never published
 data_hq/
 labels_hq/images/
+# Quality model output (hq quality / quality_model.py train --write): rebuilt from the ratings
+data/quality_pred.csv
