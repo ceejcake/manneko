@@ -194,13 +194,43 @@ def _read_rows(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
-def excluded_ids(data: Path) -> set[int]:
-    """Image ids <data>/layout.csv marks as comic pages or collages (empty without the file)."""
-    out = set()
+def haruka_decision(row: dict, haruka_row: dict) -> str:
+    """The exclusion for one layout.csv row with the comic/collage tags taken from Haruka
+    (tags_haruka.csv) instead of WD. The photo rule keeps WD's `realistic` from layout.csv:
+    Haruka gives realistic-style paintings high `realistic` too (2026-12 comparison on
+    4,000 HQ images), and those are drawings to keep. Gutter counts come from layout.csv."""
+    def num(row, t):
+        try:
+            return float(row.get(t) or 0.0)
+        except ValueError:
+            return 0.0
+    tags = {t: num(haruka_row, t) for t in LAYOUT_TAGS}
+    tags.update({t: num(row, t) for t in PHOTO_TAGS})
+    try:
+        gutters = (int(row.get("gutters_v") or 0), int(row.get("gutters_h") or 0))
+    except ValueError:
+        gutters = (0, 0)
+    return is_excluded(tags, gutters, split=(row.get("excluded") or "").strip() == "gutters split")
+
+
+def decisions(data: Path) -> dict[int, str]:
+    """Image id -> why it is excluded ("" when kept), for every image in <data>/layout.csv.
+    Where <data>/tags_haruka.csv has the image, Haruka's tags decide (they take priority
+    over the WD tags layout.csv stored); otherwise layout.csv's own verdict stands."""
+    from manneko.pipeline.haruka import read_tags
+    haruka = read_tags(data)
+    out = {}
     for r in _read_rows(Path(data) / "layout.csv"):
-        if (r.get("excluded") or "").strip() and (r.get("id") or "").isdigit():
-            out.add(int(r["id"]))
+        if not (r.get("id") or "").isdigit():
+            continue
+        i = int(r["id"])
+        out[i] = haruka_decision(r, haruka[i]) if i in haruka else (r.get("excluded") or "").strip()
     return out
+
+
+def excluded_ids(data: Path) -> set[int]:
+    """Image ids that are comic pages, collages or photos (empty without layout.csv)."""
+    return {i for i, why in decisions(data).items() if why}
 
 
 def tag_library(data: Path, batch: int = 16, redo: bool = False) -> dict:

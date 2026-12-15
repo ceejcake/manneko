@@ -55,6 +55,38 @@ class HarukaTest(unittest.TestCase):
             self.assertEqual(haruka.tag_library(data, tagger=newer)["tagged"], 1)
             self.assertEqual(haruka.read_tags(data)[7]["model"], "haruka-newer")   # latest row wins
 
+    def test_haruka_tags_decide_exclusion(self):
+        from manneko.pipeline import layout
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            cols = layout.COLUMNS
+            rows = [  # id, WD comic, WD realistic, gutters v/h, layout.csv verdict
+                (1, 0.9, 0.0, 0, 0, "comic 0.90"),     # WD: comic; Haruka: not -> kept
+                (2, 0.0, 0.0, 0, 0, ""),               # Haruka: comic -> excluded
+                (3, 0.0, 0.0, 2, 0, "gutters 2v 0h"),  # gutters stand whatever the tags
+                (4, 0.9, 0.0, 0, 0, "comic 0.90"),     # not tagged by Haruka: layout.csv stands
+                (5, 0.0, 0.1, 0, 0, ""),               # photo rule stays with WD
+            ]
+            with open(data / "layout.csv", "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=cols)
+                w.writeheader()
+                for i, comic, real, v, h, why in rows:
+                    w.writerow({**{c: "0" for c in cols}, "id": i, "comic": comic, "realistic": real,
+                                "gutters_v": v, "gutters_h": h, "excluded": why})
+            with open(data / haruka.OUT_NAME, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=haruka.COLUMNS)
+                w.writeheader()
+                for i, comic, real in ((1, "0.050", "0.010"), (2, "0.800", "0.010"), (3, "0.010", "0.010"), (5, "0.010", "0.900")):
+                    w.writerow({**{c: "0.000" for c in haruka.KEY_TAGS}, "id": i, "model": "m",
+                                "rating": "general", "comic": comic, "realistic": real, "tags": "{}"})
+            d = layout.decisions(data)
+            self.assertEqual(d[1], "")
+            self.assertTrue(d[2].startswith("comic"))
+            self.assertEqual(d[5], "")       # Haruka's realistic alone hides nothing
+            self.assertEqual(d[3], "gutters 2v 0h")
+            self.assertEqual(d[4], "comic 0.90")
+            self.assertEqual(layout.excluded_ids(data), {2, 3, 4})
+
     def test_image_is_fitted_on_white(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "wide.png"

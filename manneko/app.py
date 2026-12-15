@@ -499,7 +499,9 @@ class RefLibrary:
                         if image_id == int(r["id"]) and same_face(box, list(map(float, r["bbox"].split()))):
                             reviewed.add((r["file"], r["face"], r["bbox"]))
                 rows.extend(profile_references(self.data_dir, poses, rows, reviewed))
-                excluded = excluded_ids(self.data_dir)   # comic pages and collages (layout.csv)
+                # comic pages, collages, photos (layout.csv; Haruka tags decide where present).
+                # tags_haruka.csv is not in the reload check: it grows every second while tagging.
+                excluded = excluded_ids(self.data_dir)
                 refs, by_key = [], {}
                 for r in rows:
                     try:
