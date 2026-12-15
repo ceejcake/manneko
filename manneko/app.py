@@ -374,7 +374,15 @@ def quality_predictions(data_dir) -> dict:
     if not path.exists():
         return {}
     with path.open(encoding="utf-8") as fh:
-        return {(r["file"], r["bbox"]): float(r["overall"]) for r in csv.DictReader(fh) if r.get("overall")}
+        out = {}
+        for r in csv.DictReader(fh):
+            try:
+                value = float(r.get("overall") or "nan")
+            except ValueError:
+                continue
+            if math.isfinite(value):   # a NaN here would make /api/refs invalid JSON
+                out[(r["file"], r["bbox"])] = value
+        return out
 
 
 def assess_detail(metrics):

@@ -197,7 +197,13 @@ def do_train(args) -> None:
     row_of = {k: i for i, k in enumerate(keys) if data["ok"][i]}
     detail = detail_metrics()
     metrics = np.array([detail.get(k, (np.nan,) * 3) for k in keys], np.float32)
-    has = data["ok"] & ~np.isnan(metrics).any(1)
+    # A few crops overflow in half precision and come out as inf/NaN embeddings: leave them out
+    # (no prediction) rather than let one NaN spread into the scores.
+    finite = np.concatenate([np.isfinite(data["feats"][s:s + 4096].astype(np.float32)).all(1)
+                             for s in range(0, len(keys), 4096)] or [np.zeros(0, bool)])
+    has = data["ok"] & ~np.isnan(metrics).any(1) & finite
+    if (~finite).any():
+        print(f"{int((~finite).sum())} faces left out: their embeddings overflowed")
     ratings = load_ratings()
     lams = np.logspace(-3, 2, 11)
     models = {}

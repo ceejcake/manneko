@@ -48,6 +48,12 @@ class KeepSkipTest(unittest.TestCase):
         self.assertAlmostEqual(refs["101_0"]["qp"], 0.48)
         self.assertIsNone(refs["102_0"]["qp"])
 
+    def test_nan_prediction_is_ignored(self):
+        self.write_pred("nan")
+        refs = {r["key"]: r for r in self.queue.library.refs()}
+        self.assertIsNone(refs["101_0"]["qp"])
+        json.dumps(refs, allow_nan=False)   # what /api/refs sends must stay valid JSON
+
     def test_keep_and_skip_save_as_good_and_poor(self):
         self.write_pred(0.5)
         self.queue.rate_quality({"key": "101_0", "rating": "good", "via": "keep"})
