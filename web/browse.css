@@ -464,6 +464,10 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 .quality-options [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .quality-title .btn { height: 26px; padding: 0 8px; font-size: 12px; }
 #viewer.quality-run #viewer-meta, #viewer.quality-run #viewer-use, #viewer.quality-run #review-face { display: none; }
+#viewer.keep-run .remove-face, #viewer.keep-run #viewer-diag, #viewer.keep-run #viewer-help { display: none; }
+.keep-options { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; margin-bottom: 6px; }
+.viewer-dev .keep-options .btn { height: 38px; font-size: 14px; }
+#keep-status.error { color: var(--error, #b3261e); }
 
 /* Narrow screens: the rail becomes a sticky strip; settings open as a sheet. */
 @media (max-width: 900px) {

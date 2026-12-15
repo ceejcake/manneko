@@ -695,6 +695,19 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
     return entry
 
 
+def train_quality(data: Path, labels: Path) -> None:
+    """Embed the crops once (again only when the crops change), then fit and write predictions."""
+    from argparse import Namespace
+    from manneko.pipeline import quality_model as qm
+    qm.configure(data, labels)
+    crops = qm.CROPS / "real.npy"
+    if not crops.exists():
+        raise SystemExit(f"{crops} is missing; run `hq measure` first.")
+    if not qm.EMBED.exists() or qm.EMBED.stat().st_mtime < crops.stat().st_mtime:
+        qm.do_embed(Namespace(batch=64))
+    qm.do_train(Namespace(write=True))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="High-quality library tools")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -718,6 +731,11 @@ def main(argv=None):
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--net", default=None)
     p.set_defaults(fn=lambda a: measure(a.data, a.net or default_net()))
+    p = sub.add_parser("quality", help="train the reference-quality model on the HQ ratings "
+                                       "(Keep / Skip and 1-3); the Keep / skip queue then asks about faces near the 0.7 cut")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--labels", type=Path, default=HQ_LABELS)
+    p.set_defaults(fn=lambda a: train_quality(a.data, a.labels))
     p = sub.add_parser("round", help="fine-tune the branch on the HQ labels, promote it "
                                      "only if it beats the current HQ model on held-out labels")
     p.add_argument("--data", type=Path, default=HQ)

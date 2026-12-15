@@ -5,7 +5,7 @@ energy (scan_detail.py). Edge energy rewards busy rendering, so it can mark a cl
 face down even when it reads well for construction. This script learns from the ratings in
 both review tools instead:
 
-    labels/quality.jsonl   overall      Good / Acceptable / Poor  (keys 1-3)
+    labels/quality.jsonl   overall      Good / Acceptable / Poor  (keys 1-3; Keep / Skip = Good / Poor)
     labels/aspects.jsonl   construction Readable / Partly / Unreadable (keys 4-6)
                            proportions  Holds up / Cheated / Breaks    (keys 7-9)
 
@@ -42,6 +42,16 @@ LABELS = ROOT / "labels"
 SCORE = {"good": 2, "acceptable": 1, "fair": 1, "poor": 0}
 TARGETS = ("overall", "construction", "proportions")
 MIN_RATINGS = 20
+
+
+def configure(data: Path, labels: Path) -> None:
+    """Point the model at a library (data/ + labels/ by default; data_hq/ + labels_hq/ for HQ)."""
+    global CROPS, EMBED, PRED, LABELS, DATA
+    DATA, LABELS = Path(data), Path(labels)
+    CROPS, EMBED, PRED = DATA / "crops", DATA / "quality_embed.npz", DATA / "quality_pred.csv"
+
+
+DATA = ROOT / "data"
 
 
 def box_key(file: str, bbox) -> tuple:
@@ -134,7 +144,7 @@ def load_ratings() -> dict[str, dict[tuple, int]]:
 
 
 def detail_metrics() -> dict[tuple, tuple]:
-    path = ROOT / "data/face_detail.csv"
+    path = DATA / "face_detail.csv"
     with path.open(encoding="utf8") as fh:
         return {box_key(r["file"], r["bbox"]): (float(r["pixels"]), float(r["share"]), float(r["detail"]))
                 for r in csv.DictReader(fh)}
@@ -241,7 +251,11 @@ def main() -> None:
     e.add_argument("--batch", type=int, default=64)
     t = sub.add_parser("train", help="cross-validated ridge per rating target")
     t.add_argument("--write", action="store_true", help="also write data/quality_pred.csv")
+    for p in (e, t):
+        p.add_argument("--data", type=Path, default=ROOT / "data", help="library folder (default data)")
+        p.add_argument("--labels", type=Path, default=ROOT / "labels", help="labels folder (default labels)")
     args = ap.parse_args()
+    configure(args.data, args.labels)
     {"embed": do_embed, "train": do_train}[args.cmd](args)
 
 

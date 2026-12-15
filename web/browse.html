@@ -140,6 +140,7 @@
           <div class="dev-actions">
             <a class="btn quiet" href="index.html?queue=clear" target="_blank" rel="noopener">Start low-confidence review</a>
             <button class="btn quiet" id="quality-run" type="button" disabled>Rate quality only</button>
+            <button class="btn quiet" id="keep-run" type="button" disabled>Keep / skip edge cases</button>
             <button class="btn quiet undo-remove" type="button" hidden>Undo remove</button>
           </div>
           <p id="review-total" class="note"></p>
@@ -241,7 +242,7 @@
           <a id="viewer-link" class="btn" target="_blank" rel="noopener">Open on Danbooru</a>
           <button class="btn quiet" id="viewer-close" type="button">Close</button>
         </div>
-        <p class="note">Scroll to zoom · drag to pan · double-click to switch face and whole image · ← → to browse · Esc to close</p>
+        <p class="note" id="viewer-help">Scroll to zoom · drag to pan · double-click to switch face and whole image · ← → to browse · Esc to close</p>
 
         <div class="viewer-dev">
           <div id="quality"></div>
@@ -249,6 +250,16 @@
             <button class="btn quiet remove-face" id="visibility" type="button">Remove &amp; next (X)</button>
             <button class="btn quiet undo-remove" type="button" hidden>Undo remove</button>
             <a class="btn quiet" id="review-face" target="_blank" rel="noopener">Review pose</a>
+          </div>
+          <div id="keep-tools" hidden>
+            <div class="keep-options">
+              <button class="btn" id="keep-no" type="button">← Skip</button>
+              <button class="btn quiet" id="keep-unsure" type="button">↓ Not sure</button>
+              <button class="btn" id="keep-yes" type="button">Keep →</button>
+            </div>
+            <div class="row"><button class="btn quiet" id="keep-back" type="button">Back (Backspace)</button></div>
+            <p id="keep-progress" class="note"></p>
+            <p id="keep-status" class="note" role="status"></p>
           </div>
           <div id="quality-tools" hidden>
             <div class="row"><button class="btn quiet" id="quality-back" type="button">Back</button>

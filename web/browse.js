@@ -193,6 +193,7 @@ async function loadRefs() {
     tagFilters.setAvailable(refs.some((r) => r.tags != null));
     await refreshFeedback(feedback);
     $("quality-run").disabled = false;
+    $("keep-run").disabled = false;
     $("status").textContent = `${refs.length.toLocaleString()} references`;
     if (!refs.length) showEmptyLibrary(data.source);
   } catch (err) {
@@ -201,7 +202,9 @@ async function loadRefs() {
   }
   buildPool();
   update(true);
-  if (refs.length && new URLSearchParams(location.search).get("quality") === "1") startQuality();
+  const params = new URLSearchParams(location.search);
+  if (refs.length && params.get("quality") === "1") startQuality();
+  if (refs.length && params.get("keep") === "1") startKeep();
 }
 
 function showEmptyLibrary(source) {
@@ -499,6 +502,8 @@ $("shuffle").onclick = () => {
 let viewerIndex = -1;
 let viewerStep = 1; // which way you last stepped: the drawing after this one is fetched ahead
 let run = null, imageReady = false, ratingsChanged = false;
+let keepMode = null; // "model" or "detail" while the Keep / skip queue runs
+const keepTally = { keep: 0, skip: 0 };
 const quality = qualityControls((key, value) => {
   if (value) ratings[key] = value; else delete ratings[key];
   ratingsChanged = true;
@@ -513,12 +518,61 @@ function startQuality() {
     $("status").textContent = "No unrated visible crops left.";
     return;
   }
+  shuffle(items);
+  run = items;
+  openViewer(0);
+}
+function shuffle(items) {
   for (let i = items.length-1; i > 0; i--) {
     const j = Math.floor(Math.random()*(i+1));
     [items[i], items[j]] = [items[j], items[i]];
   }
-  run = items;
+  return items;
+}
+
+// Keep / skip: one arrow key per face, saved as a Good or Poor overall rating for the quality
+// model (`hq quality`). "Keep" means a good reference: the face is clear and well shown, not only
+// well drawn. Once the model is trained the queue asks about the faces scored nearest KEEP_EDGE,
+// the cut where the site starts showing a face; before that, medium-detail faces, where the
+// hand-made detail rule is least sure.
+const KEEP_EDGE = 0.7;
+function startKeep() {
+  const open = refs.filter(r => !hiddenFaces.has(r.key) && !ratings[r.key] && r.metrics);
+  const modelled = open.filter(r => r.qp != null);
+  keepMode = modelled.length ? "model" : "detail";
+  const items = keepMode === "model"
+    ? modelled.sort((a, b) => Math.abs(a.qp - KEEP_EDGE) - Math.abs(b.qp - KEEP_EDGE))
+    : shuffle(open.filter(r => r.detail === "medium"));
+  if (!items.length) {
+    keepMode = null;
+    $("status").textContent = "No unrated faces left for Keep / skip.";
+    return;
+  }
+  run = items.map(r => ({r, dist:0}));
   openViewer(0);
+}
+function keepRate(rating) {
+  const r = run?.[viewerIndex]?.r;
+  if (!r) return;
+  const was = ratings[r.key];
+  ratings[r.key] = rating;
+  ratingsChanged = true;
+  feedbackVersion = "";
+  if (was !== rating) {
+    if (was === "good") keepTally.keep--; else if (was === "poor") keepTally.skip--;
+    if (rating === "good") keepTally.keep++; else keepTally.skip++;
+  }
+  // Saved in the background so the next face shows at once; a failure puts the face back.
+  fetch("/api/quality", { method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ key: r.key, rating, via: "keep" }) })
+    .then(async res => { if (!res.ok) throw new Error((await res.json()).error || res.statusText); })
+    .catch(err => {
+      if (was) ratings[r.key] = was; else delete ratings[r.key];
+      if (rating === "good") keepTally.keep--; else keepTally.skip--;
+      $("keep-status").textContent = `Could not save ${r.key}: ${err.message}`;
+      $("keep-status").classList.add("error");
+    });
+  stepQuality();
 }
 function stepQuality() {
   if (!run) return;
@@ -526,10 +580,16 @@ function stepQuality() {
   else $("viewer").close();
 }
 $("quality-run").onclick = startQuality;
+$("keep-run").onclick = startKeep;
+$("keep-yes").onclick = () => keepRate("good");
+$("keep-no").onclick = () => keepRate("poor");
+$("keep-unsure").onclick = () => stepQuality();
+$("keep-back").onclick = () => { if (viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-back").onclick = () => { if (!quality.busy && viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-skip").onclick = () => { if (!quality.busy) stepQuality(); };
 $("viewer").addEventListener("close", () => {
   run = null;
+  keepMode = null;
   quality.show(null);
   if (ratingsChanged) {
     ratingsChanged = false;
@@ -549,8 +609,16 @@ function openViewer(i) {
   imageReady = false;
   quality.show(null);
   $("viewer").classList.toggle("quality-run", !!run);
-  $("quality-tools").hidden = !run;
-  if (run) {
+  $("viewer").classList.toggle("keep-run", !!keepMode);
+  $("quality-tools").hidden = !run || !!keepMode;
+  $("keep-tools").hidden = !keepMode;
+  if (keepMode) {
+    const pick = ratings[r.key];
+    $("keep-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · ${keepTally.keep} kept · ${keepTally.skip} skipped`
+      + (keepMode === "model" ? ` · model score ${r.qp.toFixed(2)}` : " · medium detail (no quality model yet)")
+      + (pick ? ` · this face: ${pick === "good" ? "kept" : pick === "poor" ? "skipped" : pick}` : "");
+    $("keep-back").disabled = i === 0;
+  } else if (run) {
     $("quality-back").disabled = i === 0;
     $("quality-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · Shuffled library · Skip defers this face`;
   }
@@ -580,7 +648,8 @@ function openViewer(i) {
   }
   $("visibility").textContent = hiddenFaces.has(r.key) ? "Restore face" : "Remove & next (X)";
   $("viewer-link").href = r.url || `https://danbooru.donmai.us/posts/${r.id}`;
-  if (run) $("viewer-angles").textContent = "Rate this face as a drawing reference";
+  if (run) $("viewer-angles").textContent = keepMode ? "Keep as a reference? Is the face clear and well shown?"
+    : "Rate this face as a drawing reference";
   if (!$("viewer").open) $("viewer").showModal();
   if (!run) {
     practice.opened(r, i);
@@ -688,7 +757,7 @@ function showImage(r) {
     orientViewer(r, 0);
     canvasEl.style.visibility = "visible";
     imageReady = true;
-    quality.show(r.key, ratings[r.key], !!run);
+    if (!keepMode) quality.show(r.key, ratings[r.key], !!run);
     imgEl.onerror = null;
     fetchAhead();
   };
@@ -797,6 +866,13 @@ $("viewer-use").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (!$("viewer").open) return;
+  if (keepMode) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const act = { ArrowRight: () => keepRate("good"), ArrowLeft: () => keepRate("poor"),
+      ArrowDown: () => stepQuality(), " ": () => stepQuality(), Backspace: () => $("keep-back").click() }[e.key];
+    if (act) { e.preventDefault(); act(); }
+    return;
+  }
   if (removal.busy || quality.busy || (imageReady && quality.shortcut(e))) return;
   if (e.key.toLowerCase() === "x" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (!e.repeat && (run || !$("hiddenOnly").checked)) $("visibility").click();

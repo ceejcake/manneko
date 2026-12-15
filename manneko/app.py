@@ -367,6 +367,16 @@ def assess_pose(row):
     return max(0, round(score)), reasons
 
 
+def quality_predictions(data_dir) -> dict:
+    """(file, bbox) -> predicted overall quality 0 (poor) .. 1 (good), from `hq quality`
+    (quality_model.py train --write). Empty until that model has been trained."""
+    path = data_dir / "quality_pred.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fh:
+        return {(r["file"], r["bbox"]): float(r["overall"]) for r in csv.DictReader(fh) if r.get("overall")}
+
+
 def assess_detail(metrics):
     if not metrics:
         return "unknown"
@@ -430,7 +440,8 @@ class RefLibrary:
         if not self.csv_path.exists():
             return []
         mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
-                                     self.data_dir / "post_tags.csv", self.data_dir / "layout.csv")))
+                                     self.data_dir / "post_tags.csv", self.data_dir / "layout.csv",
+                                     self.data_dir / "quality_pred.csv")))
         if USE_V4:
             labels = self.review_path.with_name("labels.jsonl")
             baseline = self.data_dir / "pose_v2/results.csv"
@@ -442,6 +453,7 @@ class RefLibrary:
                 poses = fitted_rows(self.fitted)
                 original = fitted_rows(self.original)
                 details = detail_index(self.data_dir)
+                predicted = quality_predictions(self.data_dir)
                 post_tags = post_tag_index(self.data_dir)
                 reviewed = set()
                 if USE_V4:
@@ -478,6 +490,7 @@ class RefLibrary:
                             "confidence": confidence, "reasons": reasons,
                             "points": int(evidence["n_points"]) if evidence else None,
                             "detail": assess_detail(metrics), "metrics": list(metrics) if metrics else None,
+                            "qp": predicted.get((identity[0], identity[2])),
                             "key": f"{int(r['id'])}_{int(r.get('face') or 0)}",
                             "id": int(r["id"]),
                             "yaw": float(r["yaw"]),
@@ -761,9 +774,11 @@ class LabelQueue:
         return {k: r["rating"] for k, r in latest.items() if r["rating"] != "clear"}
 
     def rate_quality(self, payload):
-        key, rating = payload.get("key"), payload.get("rating")
+        key, rating, via = payload.get("key"), payload.get("rating"), payload.get("via")
         if not isinstance(key, str) or rating not in ("good", "acceptable", "poor", "clear"):
             raise ValueError("Choose a face and a valid quality rating.")
+        if via not in (None, "keep"):
+            raise ValueError("Unknown rating source.")
         self.library.refs()
         with self._lock:
             ref = self.library._by_key.get(key) or self._load().get(key)
@@ -771,6 +786,8 @@ class LabelQueue:
                 raise ValueError("This face is no longer in the collection.")
             record = dict(key=key, rating=rating, saved_ns=time.time_ns(), file=ref["file"],
                           bbox=ref["bbox"], metrics=ref.get("metrics"), detail=ref.get("detail"))
+            if via:   # the Keep / skip queue: Keep is Good, Skip is Poor; qp is what the model guessed
+                record.update(via=via, predicted=ref.get("qp"))
             path = self.labels_path.with_name("quality.jsonl")
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf8") as fh:
