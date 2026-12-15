@@ -472,6 +472,10 @@ def measure(data, net):
     data = Path(data).resolve()
     template = ROOT / "data" / "template_fitted.json"
     _run_step("tag", ["-m", "manneko.pipeline.hq", "tag", "--data", data])
+    # Haruka tags for images not tagged yet (tags_haruka.csv); skipped without the model files.
+    from manneko.pipeline import haruka
+    if (haruka.MODEL_DIR / haruka.WEIGHTS).exists():
+        _run_step("haruka", ["-m", "manneko.pipeline.haruka", "--data", data])
     # --turns: upside-down and sideways faces too. An output folder measured without it
     # is refused by estimate_pose; move it aside and remeasure.
     est = ["-m", "manneko.pose.estimate_pose", data / "images", "--turns"]
@@ -786,6 +790,10 @@ def main(argv=None):
     p.add_argument("--redo", action="store_true",
                    help="re-score every image and rewrite layout.csv (atomic replace)")
     p.set_defaults(fn=lambda a: tag(a.data, a.batch, a.redo))
+    p = sub.add_parser("haruka", help="Haruka tags (foidfinder's model) for images not tagged yet")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--limit", type=int, default=None)
+    p.set_defaults(fn=lambda a: __import__("manneko.pipeline.haruka", fromlist=["x"]).tag_library(a.data, limit=a.limit))
     p = sub.add_parser("measure", help="layout tags, poses, crops, network, fusion")
     p.add_argument("--data", type=Path, default=HQ)
     p.add_argument("--net", default=None)
