@@ -60,3 +60,4 @@ labels_hq/images/
 data/quality_pred.csv
 # Haruka tags (hq haruka): rebuilt from the images
 data/tags_haruka.csv
+data/layout.csv
