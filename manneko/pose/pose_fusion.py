@@ -138,6 +138,7 @@ def fuse(solver: dict | None, net, flip_gap: float | None, det_score: float = 1.
         gap = gap_deg(s_ang, net)
         if gap <= agree:
             ang, source = blend(s_ang, net, net_weight), "both"
+            ang = tuple((a + 180) % 360 - 180 for a in ang)   # a blend across +-180 can step past it
             conf = 100 - 1.6 * gap - 1.0 * wobble - 0.12 * (100 - s_score)
         else:
             ang, source = net, "network"

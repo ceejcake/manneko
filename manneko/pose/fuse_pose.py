@@ -9,12 +9,14 @@ file can read the new one. yaw/pitch/roll become the combined estimate (pose_fus
 and these columns are added:
     conf, source (both | network | solver), gap (solver vs network, degrees), flip_gap,
     reasons, solver_yaw/pitch/roll, net_yaw/pitch/roll
+and turn, after the solver columns, when the solver table has it.
 
     python -m manneko.pose.fuse_pose             # either environment; needs no GPU
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import sys
 from collections import Counter
@@ -30,17 +32,22 @@ EXTRA = ["conf", "source", "gap", "flip_gap", "reasons", "solver_yaw", "solver_p
          "net_yaw", "net_pitch", "net_roll"]
 
 
-def main() -> None:
-    data = ROOT / "data"
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", type=Path, default=ROOT / "data")
+    data = ap.parse_args(argv).data
     net = np.load(data / "pose_net/library.npz")
     index = {(str(f), str(a), str(b)): i for i, (f, a, b) in enumerate(zip(net["image"], net["face"], net["bbox"]))}
     with open(data / "pose_fitted/results.csv", encoding="utf8") as fh:
-        rows = list(csv.DictReader(fh))
+        reader = csv.DictReader(fh)
+        rows = list(reader)
+    # Faces found in a turned picture (estimate_pose --turns) keep their turn.
+    turn = ["turn"] if "turn" in (reader.fieldnames or []) else []
     out_dir = data / "pose_v2"
     out_dir.mkdir(exist_ok=True)
     stats, confs = Counter(), []
     with open(out_dir / "results.csv", "w", newline="", encoding="utf8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=ep.RESULT_FIELDS + EXTRA, extrasaction="ignore", restval="")
+        writer = csv.DictWriter(fh, fieldnames=ep.RESULT_FIELDS + turn + EXTRA, extrasaction="ignore", restval="")
         writer.writeheader()
         for r in rows:
             i = index.get((r["image"].replace("\\", "/"), r["face"], r["bbox"]))

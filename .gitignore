@@ -45,4 +45,20 @@ deploy/manneko/r2.env
 # Filtered Twitter likes and their poses (pose-net quality A/B, 2026-12-12): not ours to publish
 data/images_twitter/
 data/pose_twitter/
+# pixiv ranking test (manneko/pipeline/pixiv_ranking.py): local only, never published
+data/pixiv/
+# Twitter likes as a local library (hq import-twitter) and their ratings: never published
+data_twitter/
+labels_twitter/
+data/images_pixiv/
+data/pose_pixiv/
 .wrangler/
+# High-quality library (pixiv + osu! backgrounds): local only, never published
+data_hq/
+labels_hq/images/
+# Quality model output (hq quality / quality_model.py train --write): rebuilt from the ratings
+data/quality_pred.csv
+data/quality_pred.json
+# Haruka tags (hq haruka): rebuilt from the images
+data/tags_haruka.csv
+data/layout.csv

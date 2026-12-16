@@ -69,21 +69,31 @@ def do_real(args) -> None:
             if n % 2000 == 0 or n == len(files):
                 print(f"  {n}/{len(files)} images  {n / (time.time() - start):.0f} img/s", flush=True)
     arr.flush()
+    # The turn each face was found at (estimate_pose --turns): pose_net predict looks at
+    # turned crops upright first. 0 for upright faces and libraries measured without turns.
+    known = lc.library_turns(args.data)
+    turn = np.array([known.get(k, 0) for k in faces], dtype=np.int16)
     np.savez(out / "real_index.npz", image=np.array([f for f, _, _ in faces]), face=np.array([f for _, f, _ in faces]),
-             bbox=np.array([b for _, _, b in faces]), ok=ok)
+             bbox=np.array([b for _, _, b in faces]), ok=ok, turn=turn)
     print(f"{int(ok.sum()):,}/{len(faces):,} crops -> {out / 'real.npy'}")
 
 
 def do_labels(args) -> None:
-    rows = [json.loads(line) for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines()
+    rows = [json.loads(line) for line in (args.labels / "labels.jsonl").read_text(encoding="utf8").splitlines()
             if line.strip()]
-    crops = []
+    crops, missing = [], 0
     for r in rows:
-        img = lc.read_image(ROOT / "labels" / r["image"])
+        path = args.labels / r["image"]
+        img = lc.read_image(path) if path.exists() else None
+        missing += img is None
         crops.append(cut(img, r["bbox"]) if img is not None else np.zeros((SIZE, SIZE, 3), np.uint8))
     out = args.data / "crops"
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     np.save(out / "labels.npy", np.array(crops))
+    # Which label each crop belongs to: rows saved after this cut are detectable.
+    (out / "labels_index.json").write_text(json.dumps([r.get("sha1") for r in rows]), encoding="utf8")
+    if missing:
+        print(f"{missing} label image(s) missing or unreadable: blank crops")
     print(f"{len(crops)} label crops -> {out / 'labels.npy'}")
 
 
@@ -154,6 +164,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["real", "labels", "synth"])
     ap.add_argument("--data", type=Path, default=ROOT / "data")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels")
     ap.add_argument("--device", default=None)
     ap.add_argument("--set", default="synth", help="synth mode: folder under data/ (synth, synth2)")
     ap.add_argument("--partial", action="store_true", help="synth: also take sets still being rendered")

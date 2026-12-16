@@ -5,7 +5,7 @@ energy (scan_detail.py). Edge energy rewards busy rendering, so it can mark a cl
 face down even when it reads well for construction. This script learns from the ratings in
 both review tools instead:
 
-    labels/quality.jsonl   overall      Good / Acceptable / Poor  (keys 1-3)
+    labels/quality.jsonl   overall      Good / Acceptable / Poor  (keys 1-3; Keep / Skip = Good / Poor)
     labels/aspects.jsonl   construction Readable / Partly / Unreadable (keys 4-6)
                            proportions  Holds up / Cheated / Breaks    (keys 7-9)
 
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import time
 from pathlib import Path
 
@@ -42,6 +43,16 @@ LABELS = ROOT / "labels"
 SCORE = {"good": 2, "acceptable": 1, "fair": 1, "poor": 0}
 TARGETS = ("overall", "construction", "proportions")
 MIN_RATINGS = 20
+
+
+def configure(data: Path, labels: Path) -> None:
+    """Point the model at a library (data/ + labels/ by default; data_hq/ + labels_hq/ for HQ)."""
+    global CROPS, EMBED, PRED, LABELS, DATA
+    DATA, LABELS = Path(data), Path(labels)
+    CROPS, EMBED, PRED = DATA / "crops", DATA / "quality_embed.npz", DATA / "quality_pred.csv"
+
+
+DATA = ROOT / "data"
 
 
 def box_key(file: str, bbox) -> tuple:
@@ -134,9 +145,10 @@ def load_ratings() -> dict[str, dict[tuple, int]]:
 
 
 def detail_metrics() -> dict[tuple, tuple]:
-    path = ROOT / "data/face_detail.csv"
+    path = DATA / "face_detail.csv"
     with path.open(encoding="utf8") as fh:
-        return {box_key(r["file"], r["bbox"]): (float(r["pixels"]), float(r["share"]), float(r["detail"]))
+        return {box_key(r["file"], r["bbox"]): (float(r["pixels"]), float(r["share"]), float(r["detail"]),
+                                                float(r["sharpness"]) if r.get("sharpness") else np.nan)
                 for r in csv.DictReader(fh)}
 
 
@@ -162,7 +174,10 @@ def ridge_loo(X: np.ndarray, y: np.ndarray, lams) -> tuple[float, np.ndarray]:
 def features(emb: np.ndarray, metrics: np.ndarray, mu=None, sd=None):
     e = emb.astype(np.float32)
     e /= np.linalg.norm(e, axis=1, keepdims=True) + 1e-6
-    m = np.column_stack([np.log1p(metrics[:, 0]), np.log1p(metrics[:, 1]), metrics[:, 2]])
+    cols = [np.log1p(metrics[:, 0]), np.log1p(metrics[:, 1]), metrics[:, 2]]
+    if metrics.shape[1] > 3:   # sharpness (scan_detail), when the detail scan has it
+        cols.append(np.log1p(metrics[:, 3]))
+    m = np.column_stack(cols)
     if mu is None:
         mu, sd = m.mean(0), m.std(0) + 1e-6
     # The detail measurements get a weight comparable to the whole embedding.
@@ -181,57 +196,108 @@ def pair_accuracy(score, y) -> float:
     return float(((s - s.T)[mask] > 0).mean() + 0.5 * ((s - s.T)[mask] == 0).mean()) if mask.any() else float("nan")
 
 
-def do_train(args) -> None:
-    data = np.load(EMBED)
-    keys = [box_key(f, b) for f, b in zip(data["image"], data["bbox"])]
-    row_of = {k: i for i, k in enumerate(keys) if data["ok"][i]}
+def load_library(data: Path, labels: Path) -> dict:
+    """One library's embeddings, detail measurements and ratings, as do_train needs them."""
+    configure(data, labels)
+    emb = np.load(EMBED)
+    keys = [box_key(f, b) for f, b in zip(emb["image"], emb["bbox"])]
     detail = detail_metrics()
-    metrics = np.array([detail.get(k, (np.nan,) * 3) for k in keys], np.float32)
-    has = data["ok"] & ~np.isnan(metrics).any(1)
-    ratings = load_ratings()
+    width = max((len(v) for v in detail.values()), default=3)
+    metrics = np.array([detail.get(k, (np.nan,) * width) for k in keys], np.float32)
+    if width > 3 and np.isnan(metrics[:, 3]).all():
+        metrics = metrics[:, :3]   # an old detail scan without sharpness
+    # A few crops overflow in half precision and come out as inf/NaN embeddings: leave them out
+    # (no prediction) rather than let one NaN spread into the scores.
+    finite = np.concatenate([np.isfinite(emb["feats"][s:s + 4096].astype(np.float32)).all(1)
+                             for s in range(0, len(keys), 4096)] or [np.zeros(0, bool)])
+    if (~finite).any():
+        print(f"{data}: {int((~finite).sum())} faces left out, their embeddings overflowed")
+    return {"data": Path(data), "pred": PRED, "emb": emb, "metrics": metrics,
+            "row_of": {k: i for i, k in enumerate(keys) if emb["ok"][i]},
+            "has": emb["ok"] & ~np.isnan(metrics).any(1) & finite, "ratings": load_ratings()}
+
+
+def do_train(args) -> None:
+    """Fit one model on the ratings of every library given (args.libs, default the configured
+    one), report it, and with --write score every face of each library into its quality_pred.csv."""
+    libs = [load_library(d, l) for d, l in (getattr(args, "libs", None) or [(DATA, LABELS)])]
+    width = min(lib["metrics"].shape[1] for lib in libs)   # sharpness only if every library has it
+    for lib in libs:
+        lib["metrics"] = lib["metrics"][:, :width]
     lams = np.logspace(-3, 2, 11)
-    models = {}
+    models, rated = {}, {}
 
     print(f"{'target':13} {'n':>4}  {'model rho':>8} {'edge rho':>7}  {'model pairs':>11} {'edge pairs':>10}")
     for target in TARGETS:
-        pairs = [(row_of[k], v) for k, v in ratings[target].items() if k in row_of and has[row_of[k]]]
-        missing = len(ratings[target]) - len(pairs)
-        if len(pairs) < MIN_RATINGS:
-            print(f"{target:13} {len(pairs):>4}  too few ratings (need {MIN_RATINGS}+)"
+        feats, mets, y, per_lib, missing = [], [], [], [], 0
+        for lib in libs:
+            pairs = [(lib["row_of"][k], v) for k, v in lib["ratings"][target].items()
+                     if k in lib["row_of"] and lib["has"][lib["row_of"][k]]]
+            missing += len(lib["ratings"][target]) - len(pairs)
+            per_lib.append(len(pairs))
+            if pairs:
+                rows, ys = map(np.array, zip(*pairs))
+                feats.append(lib["emb"]["feats"][rows])
+                mets.append(lib["metrics"][rows])
+                y.append(ys)
+        n = sum(per_lib)
+        where = " + ".join(f"{c} {lib['data'].name}" for c, lib in zip(per_lib, libs) if c) if len(libs) > 1 else ""
+        if n < MIN_RATINGS:
+            print(f"{target:13} {n:>4}  too few ratings (need {MIN_RATINGS}+)"
                   + (f", {missing} not in the crop cache" if missing else ""))
             continue
-        rows, y = map(np.array, zip(*pairs))
+        y = np.concatenate(y)
         if len(set(y.tolist())) < 2:
-            print(f"{target:13} {len(y):>4}  every rating is the same score; needs some lower ones to learn from")
+            print(f"{target:13} {n:>4}  every rating is the same score; needs some lower ones to learn from")
             continue
-        X, mu, sd = features(data["feats"][rows], metrics[rows])
+        m = np.concatenate(mets)
+        X, mu, sd = features(np.concatenate(feats), m)
         ym = y.mean()
         lam, loo = ridge_loo(X, y - ym, lams)
-        edge = metrics[rows, 2]
-        print(f"{target:13} {len(y):>4}  {spearman(loo, y):>8.2f} {spearman(edge, y):>7.2f}"
+        edge = m[:, 2]
+        print(f"{target:13} {n:>4}  {spearman(loo, y):>8.2f} {spearman(edge, y):>7.2f}"
               f"  {pair_accuracy(loo, y):>11.0%} {pair_accuracy(edge, y):>10.0%}   lambda={lam:g}"
+              + (f"  ({where})" if where else "")
               + (f"  ({missing} rated faces not in the crop cache)" if missing else ""))
         models[target] = (X, y - ym, ym, lam, mu, sd)
-    if len(ratings["overall"]) < 200:
+        rated[target] = n
+    if sum(len(lib["ratings"]["overall"]) for lib in libs) < 200:
         print("\nUnder ~200 ratings per target these scores move a lot between runs of rating. "
               "rho is Spearman rank correlation; pairs is how often the score orders two differently rated faces correctly.")
 
     if args.write and models:
-        idx = np.flatnonzero(has)
-        out = {}
+        weights = {}
         for target, (X, yc, ym, lam, mu, sd) in models.items():
             alpha = np.linalg.solve(X @ X.T + lam * np.eye(len(X)), yc)
-            preds = np.empty(len(idx), np.float32)
-            for s in range(0, len(idx), 4096):
-                part, _, _ = features(data["feats"][idx[s:s + 4096]], metrics[idx[s:s + 4096]], mu, sd)
-                preds[s:s + 4096] = part @ (X.T @ alpha) + ym
-            out[target] = np.clip(preds / 2, 0, 1)
-        with PRED.open("w", newline="", encoding="utf8") as fh:
-            w = csv.writer(fh)
-            w.writerow(["file", "face", "bbox", *out])
-            for j, i in enumerate(idx):
-                w.writerow([data["image"][i], data["face"][i], data["bbox"][i], *(f"{out[t][j]:.3f}" for t in out)])
-        print(f"{len(idx):,} predictions (0 = poor, 1 = good) -> {PRED}")
+            weights[target] = (X.T @ alpha, ym, mu, sd)
+        for lib in libs:
+            data, idx = lib["emb"], np.flatnonzero(lib["has"])
+            out = {}
+            for target, (w, ym, mu, sd) in weights.items():
+                preds = np.empty(len(idx), np.float32)
+                for s in range(0, len(idx), 4096):
+                    part, _, _ = features(data["feats"][idx[s:s + 4096]], lib["metrics"][idx[s:s + 4096]], mu, sd)
+                    preds[s:s + 4096] = part @ w + ym
+                out[target] = np.clip(preds / 2, 0, 1)
+            # Written whole and then swapped in: a running app may read the file at any moment.
+            tmp = lib["pred"].with_suffix(".csv.tmp")
+            with tmp.open("w", newline="", encoding="utf8") as fh:
+                wr = csv.writer(fh)
+                wr.writerow(["file", "face", "bbox", *out])
+                for j, i in enumerate(idx):
+                    wr.writerow([data["image"][i], data["face"][i], data["bbox"][i], *(f"{out[t][j]:.3f}" for t in out)])
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, lib["pred"])
+                    break
+                except PermissionError:   # Windows: a reader still has it open
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.25)
+            print(f"{len(idx):,} predictions (0 = poor, 1 = good) -> {lib['pred']}")
+            # What made these scores, for the public build's version line (deploy/manneko/build.py).
+            lib["pred"].with_suffix(".json").write_text(json.dumps(
+                {"ratings": rated, "trained": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf8")
 
 
 def main() -> None:
@@ -241,7 +307,11 @@ def main() -> None:
     e.add_argument("--batch", type=int, default=64)
     t = sub.add_parser("train", help="cross-validated ridge per rating target")
     t.add_argument("--write", action="store_true", help="also write data/quality_pred.csv")
+    for p in (e, t):
+        p.add_argument("--data", type=Path, default=ROOT / "data", help="library folder (default data)")
+        p.add_argument("--labels", type=Path, default=ROOT / "labels", help="labels folder (default labels)")
     args = ap.parse_args()
+    configure(args.data, args.labels)
     {"embed": do_embed, "train": do_train}[args.cmd](args)
 
 

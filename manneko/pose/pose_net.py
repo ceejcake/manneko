@@ -10,7 +10,8 @@ trained on three kinds of supervision:
   tags        real drawings tagged "profile" on Danbooru                     -> must face sideways
 
 The human labels in labels/labels.jsonl are never trained on; their images are removed
-from the real set. They are the test.
+from the real set. They are the test. (Exception, HQ branch: with --split, the train-split
+labels of labels_hq are trained on as a fourth stream; the held-out ones stay the test.)
 
     python -m manneko.pose.pose_net train --steps 6000
     python -m manneko.pose.pose_net eval
@@ -40,6 +41,8 @@ from manneko.pose import estimate_pose as ep
 from manneko import ROOT
 
 DATA = ROOT / "data"
+SYNTH_DATA = ROOT / "data"      # synthetic renders always live here, even when DATA is data_hq
+LABELS = ROOT / "labels"
 BACKBONE = ROOT / "models/wd-convnext-tagger-v3/model.safetensors"
 OUT = ROOT / "models/pose_net"
 HOLDOUT_MODELS = ("AvatarSample_C", "Sendagaya_Shino")
@@ -285,7 +288,7 @@ def assess(row: dict) -> float:
 
 def label_image_ids() -> set[str]:
     ids = set()
-    for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines():
+    for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines():
         if line.strip():
             row = json.loads(line)
             src = row.get("source") or {}
@@ -313,13 +316,19 @@ def load_real(pseudo_path: Path | None = None):
         ang, conf = z["angles"], z["conf"]
     stems = np.array([Path(str(f)).stem for f in idx["image"]])
     blocked = np.isin(stems, list(label_image_ids()))
+    from manneko.pipeline.layout import excluded_ids
+    excluded = excluded_ids(DATA)       # comic pages and collages (layout.csv; none without it)
+    if excluded:
+        blocked |= np.isin(stems, [str(i) for i in excluded])
     faces_per_image = {}
     for s in stems:
         faces_per_image[s] = faces_per_image.get(s, 0) + 1
     single = np.array([faces_per_image[s] == 1 for s in stems])
-    import pyarrow.parquet as pq
-    tags = pq.read_table(DATA / "candidates.parquet", columns=["id", "tags"]).to_pandas()
-    tagmap = {str(i): set(t.split()) for i, t in zip(tags["id"], tags["tags"])}
+    tagmap = {}
+    if (DATA / "candidates.parquet").exists():   # the HQ library has no tag table
+        import pyarrow.parquet as pq
+        tags = pq.read_table(DATA / "candidates.parquet", columns=["id", "tags"]).to_pandas()
+        tagmap = {str(i): set(t.split()) for i, t in zip(tags["id"], tags["tags"])}
     profile = np.array([single[i] and "profile" in tagmap.get(s, ()) for i, s in enumerate(stems)])
     return dict(crops=crops, angles=ang, conf=conf, ok=idx["ok"], blocked=blocked, profile=profile,
                 stems=stems, single=single, tagmap=tagmap, index=idx)
@@ -327,7 +336,7 @@ def load_real(pseudo_path: Path | None = None):
 
 def load_synth(names=None, exclude=()):
     crops, angles, owner = [], [], []
-    for path in sorted((DATA / "crops").glob("synth*_*.npz")):
+    for path in sorted((SYNTH_DATA / "crops").glob("synth*_*.npz")):
         name = path.stem.split("_", 1)[1]
         if (names and name not in names) or name in exclude:
             continue
@@ -341,7 +350,7 @@ def load_synth(names=None, exclude=()):
 
 
 def load_human():
-    rows = [json.loads(line) for line in (ROOT / "labels/labels.jsonl").read_text(encoding="utf8").splitlines()
+    rows = [json.loads(line) for line in (LABELS / "labels.jsonl").read_text(encoding="utf8").splitlines()
             if line.strip()]
     crops = np.load(DATA / "crops/labels.npy")
     rows = rows[:len(crops)]   # labels saved after the crops were cut wait for the next pose_data.py labels
@@ -355,6 +364,145 @@ def load_human():
         latest[key] = dict(i=i, truth=truth, edited=edited, mode=src.get("mode") or "direct", key=key)
     items = list(latest.values())
     return crops[[it["i"] for it in items]], items
+
+
+# ---------------------------------------------------------------------------
+# Human labels as training data (HQ branch, only with --split)
+# ---------------------------------------------------------------------------
+
+def human_rows(rows: list[dict], split: dict, images_dir: Path, which: str) -> list[dict]:
+    """The latest label per source key in set `which` ("train"|"heldout"|"random").
+
+    "random" is every random-mode label, whatever its image's split entry says (the split is
+    per image, so a random label on an image already assigned "train" keeps that entry).
+    "train" and "heldout" go by the image's split entry and never include random-mode
+    labels. Labels without a split entry are left out of those two. A label whose library
+    image (source.id) is no longer in images_dir is skipped; labels without an id keep their
+    own image. Returns the row dicts themselves (not copies).
+    """
+    latest = {}
+    for i, row in enumerate(rows):
+        src = row.get("source") or {}
+        latest[src.get("key") or f"direct_{i}"] = row
+    assigned = split.get("assigned", {})
+    if which == "random":
+        picked = [r for r in latest.values() if is_random(r)]
+    else:
+        picked = [r for r in latest.values()
+                  if not is_random(r) and (assigned.get(r.get("sha1")) or {}).get("split") == which]
+    stems = None
+    kept, missing = [], 0
+    for r in picked:
+        img_id = (r.get("source") or {}).get("id")
+        if img_id is not None and img_id != "":
+            if stems is None:
+                stems = {p.stem for p in Path(images_dir).iterdir()} if Path(images_dir).is_dir() else set()
+            if str(img_id) not in stems:
+                missing += 1
+                continue
+        kept.append(r)
+    if missing:
+        print(f"human labels ({which}): skipped {missing} whose image is missing from {images_dir}", flush=True)
+    return kept
+
+
+def is_random(row: dict) -> bool:
+    return (row.get("source") or {}).get("mode") == "random"
+
+
+def human_weight(row: dict) -> float:
+    """The labeller's confidence (1-10) as a weight; unrated labels count half."""
+    c = row.get("human_confidence")
+    return 0.5 if c is None else float(c) / 10
+
+
+def load_human_train(split: dict) -> dict | None:
+    """Crops, rotations and weights of the train-split human labels, or None if there are none."""
+    rows = read_label_rows()
+    train = human_rows(rows, split, DATA / "images", "train")
+    # A near-duplicate of a test image must not be learned from: drop train labels whose
+    # image is within SPLIT_DIST of a held-out or random label image.
+    assigned = split.get("assigned", {})
+    own = np.array([assigned[r["sha1"]]["hash"] for r in train], np.uint64)
+    near = near_hashes(own, held_hashes(split, rows))
+    if near.any():
+        print(f"human labels: {int(near.sum())} train labels near a held-out/random image left out", flush=True)
+    train = [r for r, n in zip(train, near) if not n]
+    if not train:
+        return None
+    crops = np.load(DATA / "crops/labels.npy", mmap_mode="r")
+    index_path = DATA / "crops/labels_index.json"
+    index = json.loads(index_path.read_text(encoding="utf8")) if index_path.exists() else None
+    pos = {id(r): i for i, r in enumerate(rows)}
+    keep, uncut, blank = [], 0, 0
+    for r in train:
+        i = pos[id(r)]
+        if i >= len(crops) or (index is not None and (i >= len(index) or index[i] != r.get("sha1"))):
+            uncut += 1
+        elif not crops[i].any():
+            blank += 1
+        else:
+            keep.append(i)
+    if uncut:
+        print(f"human labels: {uncut} saved after the crops were cut (run pose_data labels)", flush=True)
+    if blank:
+        print(f"human labels: {blank} with a blank crop (image missing when cut)", flush=True)
+    if not keep:
+        return None
+    ang = np.array([[rows[i]["label"][a] for a in AXES] for i in keep], np.float32)
+    return dict(crops=np.ascontiguousarray(crops[keep]), rots=angles_to_matrix_np(ang),
+                weights=np.array([human_weight(rows[i]) for i in keep], np.float32))
+
+
+def read_dhashes(path: Path) -> dict[str, int]:
+    """Image id -> dHash from a library's sources.csv (empty if there is none)."""
+    if not Path(path).exists():
+        return {}
+    with open(path, newline="", encoding="utf8") as fh:
+        return {r["id"]: int(r["dhash"]) for r in csv.DictReader(fh) if r.get("dhash")}
+
+
+def read_label_rows() -> list[dict]:
+    path = LABELS / "labels.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
+
+
+def held_hashes(split: dict, rows: list[dict] = ()) -> np.ndarray:
+    """dHashes of every held-out or random label image: split entries marked heldout/random,
+    plus the images of random-mode labels whose entry says train."""
+    assigned = split.get("assigned", {})
+    held = {e["hash"] for e in assigned.values() if e["split"] in ("heldout", "random")}
+    held |= {assigned[r["sha1"]]["hash"] for r in rows if is_random(r) and r.get("sha1") in assigned}
+    return np.array(sorted(held), np.uint64)
+
+
+def near_hashes(h: np.ndarray, held: np.ndarray, dist: int | None = None) -> np.ndarray:
+    """Per hash in h: within `dist` (default SPLIT_DIST) bits of any hash in held?"""
+    from manneko.pipeline.hq import SPLIT_DIST
+    dist = SPLIT_DIST if dist is None else dist
+    h, held = np.asarray(h, np.uint64), np.asarray(held, np.uint64)
+    near = np.zeros(len(h), bool)
+    if not len(held):
+        return near
+    for s in range(0, len(h), 4096):
+        bits = np.bitwise_count(h[s:s + 4096, None] ^ held[None, :])
+        near[s:s + 4096] = (bits <= dist).any(1)
+    return near
+
+
+def near_held_out(stems: np.ndarray, dhashes: dict[str, int], split: dict, dist: int | None = None,
+                  rows: list[dict] = ()) -> np.ndarray:
+    """Per face: is its image within `dist` bits of a held-out or random label image?"""
+    held = held_hashes(split, rows)
+    out = np.zeros(len(stems), bool)
+    if not len(held) or not len(stems):
+        return out
+    uniq, inv = np.unique(np.asarray(stems).astype(str), return_inverse=True)
+    has = np.array([u in dhashes for u in uniq])
+    h = np.array([dhashes.get(u, 0) for u in uniq], np.uint64)
+    return (near_hashes(h, held, dist) & has)[inv.reshape(-1)]
 
 
 # ---------------------------------------------------------------------------
@@ -375,12 +523,17 @@ def tilt_of(r: torch.Tensor) -> torch.Tensor:
 
 
 @torch.inference_mode()
-def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0):
+def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0,
+            turn_deg: np.ndarray | None = None):
     """Rotation per crop (averaged with the mirrored view) and the angle between the two views.
 
     The network mostly saw upright heads, so a strongly tilted or sideways head is first
     measured roughly, then the crop is turned upright by that tilt and measured again
     (`straighten` rounds), and the turn is added back to the result.
+
+    turn_deg: per crop, the turn (degrees, clockwise) estimate_pose --turns found the face at,
+    i.e. the turn of the picture that shows the head upright. Those crops get their first look
+    already turned by it, as if a straighten round had found a lean of -turn. None or 0 = as before.
     """
     model.eval()
     fl = FLIP.to(device)
@@ -406,11 +559,28 @@ def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt
             a = c[..., 3:].float() / 255
             c = (c[..., :3].float() * a + 235 * (1 - a)).to(torch.uint8)
         x = c.permute(0, 3, 1, 2).float()
-        r, gap = look(x, None)
-        turned = torch.zeros(len(x), device=device)       # how far each crop has been turned back so far
+        seed = None
+        if turn_deg is not None:
+            t = torch.as_tensor(np.asarray(turn_deg[s:s + batch], dtype=np.float32), device=device)
+            if (t != 0).any():
+                seed = torch.deg2rad(t)
+        if seed is None:
+            r, gap = look(x, None)
+            turned = torch.zeros(len(x), device=device)   # how far each crop has been turned back so far
+            seeded = None
+        else:
+            # A face found at turn T leans -T in the picture: turn the content by T to see it upright,
+            # then R_original = Rz(-T) R_upright, exactly as a straighten round with lean = -T.
+            seeded = seed != 0
+            r, gap = look(x, seed)
+            r[seeded] = torch.bmm(roll_matrix(-seed[seeded]), r[seeded])
+            turned = -seed
         for round_ in range(straighten):
             lean = tilt_of(r)                              # of the head in the original picture
-            todo = (lean - turned).abs() > math.radians(min_tilt)
+            off = lean - turned
+            if seeded is not None:
+                off = torch.where(seeded, wrap_rad(off), off)   # a lean of +180 vs a turn of -180 is no gap
+            todo = off.abs() > math.radians(min_tilt)
             if round_:
                 # A second look only for heads that were far from upright: their first, rough
                 # reading is the least reliable. Mild tilts are fine after one turn.
@@ -436,21 +606,30 @@ def report(name, est_ang, items, subset=None):
         r = ep.angles_to_rotation(*a).T @ ep.angles_to_rotation(*it["truth"])
         geo.append(math.degrees(math.acos(np.clip((np.trace(r) - 1) / 2, -1, 1))))
     errs, geo = np.array(errs), np.array(geo)
+    if not len(geo):
+        print(f"  {name:26s} n={0:3d}", flush=True)
+        return geo
     print(f"  {name:26s} n={len(geo):3d}  MAE y/p/r {errs[:, 0].mean():5.1f} {errs[:, 1].mean():5.1f} "
           f"{errs[:, 2].mean():5.1f}  rot mean {geo.mean():5.1f} med {np.median(geo):5.1f}  "
           f">15: {np.mean(geo > 15) * 100:3.0f}%  >30: {np.mean(geo > 30) * 100:3.0f}%", flush=True)
     return geo
 
 
-def evaluate(model, device, real=None, synth_val=None, verbose=True):
+def evaluate(model, device, real=None, synth_val=None, verbose=True, split=False):
+    """split: training used --split, so the human labels include the train-split ones."""
     crops, items = load_human()
-    rots, gap = predict(model, crops, device)
-    ang = matrix_to_angles_np(rots)
     out = {}
-    print("Human labels (never trained on):")
-    for label, sub in (("all", None), ("random queue", lambda it: it["mode"] == "random"),
-                       ("edited by human", lambda it: it["edited"])):
-        out[label] = report(label, ang, items, sub)
+    if not items:
+        print("Human labels: no human labels to score", flush=True)
+        ang, gap = np.zeros((0, 3), np.float32), np.zeros(0, np.float32)
+    else:
+        rots, gap = predict(model, crops, device)
+        ang = matrix_to_angles_np(rots)
+        print("Human labels (all HQ labels, train split included):" if split
+              else "Human labels (never trained on):")
+        for label, sub in (("all", None), ("random queue", lambda it: it["mode"] == "random"),
+                           ("edited by human", lambda it: it["edited"])):
+            out[label] = report(label, ang, items, sub)
     if synth_val is not None:
         r, _ = predict(model, synth_val["crops"], device)
         gt = torch.from_numpy(angles_to_matrix_np(synth_val["angles"]))
@@ -474,8 +653,9 @@ def evaluate(model, device, real=None, synth_val=None, verbose=True):
 # Training
 # ---------------------------------------------------------------------------
 
-def batches(real, synth, args, rng):
-    """Background thread producing (synth crops, synth R, real crops, real R, real weight, profile crops)."""
+def batches(real, synth, args, rng, human=None):
+    """Background threads producing (synth crops, synth R, real crops, real R, real weight, profile crops,
+    human crops, human R, human weight); the human items are None without a human stream."""
     q: queue.Queue = queue.Queue(maxsize=6)
     usable = real["ok"] & ~real["blocked"]
     pseudo = np.flatnonzero(usable & (real["conf"] >= args.min_conf) & (np.abs(real["angles"][:, 0]) <= args.max_yaw))
@@ -497,6 +677,11 @@ def batches(real, synth, args, rng):
                     pseudo_w[pi]]
             item.append(np.asarray(real["crops"][np.sort(rng.choice(prof, args.n_profile, replace=False))])
                         if len(prof) >= args.n_profile and args.n_profile else None)
+            if human is not None:
+                hi = rng.integers(len(human["rots"]), size=args.n_human)   # with replacement
+                item += [human["crops"][hi], human["rots"][hi], human["weights"][hi]]
+            else:
+                item += [None, None, None]
             q.put(item)
 
     for _ in range(3):
@@ -505,12 +690,33 @@ def batches(real, synth, args, rng):
         yield q.get()
 
 
+def checkpoint_args(args) -> dict:
+    """The run's options for the checkpoint, paths as text: torch.load's default
+    (weights_only) refuses pathlib objects, so a checkpoint holding them would not load."""
+    return {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+
+
 def train(args) -> None:
     self_test()
     device = "cuda:0"
     torch.backends.cudnn.benchmark = True
     rng = np.random.default_rng(args.seed)
     real = load_real(args.pseudo)
+    human = None
+    if args.split is not None:
+        from manneko.pipeline.hq import load_split
+        split = load_split(args.split)
+        # Pictures near a held-out or random label image stay out of the pseudo-labels too.
+        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), split, rows=read_label_rows())
+        real["blocked"] = real["blocked"] | near
+        print(f"split {args.split}: {int(near.sum()):,} library faces near held-out label images blocked",
+              flush=True)
+        human = load_human_train(split) if args.n_human > 0 else None
+        if human is None:
+            print("no train-split human labels: training without the human stream", flush=True)
+        else:
+            print(f"human stream: {len(human['rots'])} train-split labels, {args.n_human} per step, "
+                  f"weight x{args.human_weight}", flush=True)
     synth = load_synth(exclude=HOLDOUT_MODELS)
     synth_val = load_synth(names=HOLDOUT_MODELS)
     if synth_val is not None and len(synth_val["angles"]) > 600:
@@ -532,29 +738,35 @@ def train(args) -> None:
     scaler = torch.amp.GradScaler("cuda")
     cap, eps = math.radians(args.cap), math.radians(args.eps)
     OUT.mkdir(parents=True, exist_ok=True)
-    stream = batches(real, synth, args, rng)
-    log = dict(s=0.0, p=0.0, t=0.0, n=0)
+    stream = batches(real, synth, args, rng, human)
+    log = dict(s=0.0, p=0.0, t=0.0, h=0.0, n=0)
     start = time.time()
     for step in range(1, args.steps + 1):
         warm = min(1.0, step / max(1, args.warmup))
         cos = 0.5 * (1 + math.cos(math.pi * step / args.steps))
         for g, b in zip(opt.param_groups, base):
             g["lr"] = b * warm * (0.02 + 0.98 * cos)
-        sc, sr, pc, pr, pw, tc = next(stream)
+        sc, sr, pc, pr, pw, tc, hc, hr, hw = next(stream)
         sc, sr = torch.from_numpy(sc).to(device), torch.from_numpy(sr).to(device)
         pc, pr, pw = torch.from_numpy(pc).to(device), torch.from_numpy(pr).to(device), torch.from_numpy(pw).to(device)
         xp, rp = augment(pc, pr, True)
         xs, rs = augment(sc, sr, True, bg_source=xp * 127.5 + 127.5)
         parts = [xs, xp]
+        n_tag = 0
         if tc is not None:
             xt, _ = augment(torch.from_numpy(tc).to(device), torch.eye(3, device=device).repeat(len(tc), 1, 1), True,
                             max_roll=20.0)
             parts.append(xt)
+            n_tag = len(xt)
+        if hc is not None:
+            xh, rh = augment(torch.from_numpy(hc).to(device), torch.from_numpy(hr).to(device), True)
+            parts.append(xh)
         x = torch.cat(parts).contiguous(memory_format=torch.channels_last)
         model.train()
         with torch.autocast("cuda"):
             pred = model(x)
         ps, pp = pred[:len(xs)], pred[len(xs):len(xs) + len(xp)]
+        off = len(xs) + len(xp)
         loss_s = geodesic(ps, rs).mean()
         gp = geodesic(pp, rp)
         # Pseudo-labels are rough: anything within eps counts as agreement (so the solver's
@@ -572,9 +784,14 @@ def train(args) -> None:
         loss = loss_s + args.w_pseudo * loss_p
         loss_t = torch.zeros((), device=device)
         if tc is not None and step > args.tag_after:
-            side = pred[len(xs) + len(xp):][:, 0, 2].abs()     # |sin yaw * cos pitch|: 1 = pure side view
+            side = pred[off:off + n_tag][:, 0, 2].abs()     # |sin yaw * cos pitch|: 1 = pure side view
             loss_t = F.relu(args.profile_min - side).mean()
             loss = loss + args.w_tag * loss_t
+        if hc is not None:
+            # Human labels are exact enough to trust on every axis: no free zone, no cap.
+            gh = geodesic(pred[off + n_tag:], rh)
+            loss = loss + (gh * torch.from_numpy(hw).to(device)).mean() * args.human_weight
+            log["h"] += gh.mean().item()
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
@@ -584,13 +801,15 @@ def train(args) -> None:
         log["s"] += loss_s.item(); log["p"] += gp.mean().item(); log["t"] += loss_t.item(); log["n"] += 1
         if step % 100 == 0:
             n = log["n"]
+            hum = f"human {math.degrees(log['h'] / n):5.1f} deg  " if human is not None else ""
             print(f"step {step}/{args.steps}  synth {math.degrees(log['s'] / n):5.1f} deg  pseudo "
-                  f"{math.degrees(log['p'] / n):5.1f} deg  tag {log['t'] / n:.3f}  "
+                  f"{math.degrees(log['p'] / n):5.1f} deg  tag {log['t'] / n:.3f}  {hum}"
                   f"{(time.time() - start) / step:.2f} s/step", flush=True)
-            log = dict(s=0.0, p=0.0, t=0.0, n=0)
+            log = dict(s=0.0, p=0.0, t=0.0, h=0.0, n=0)
         if step % args.eval_every == 0 or step == args.steps:
-            evaluate(model, device, real, synth_val)
-            torch.save({"model": model.state_dict(), "step": step, "args": vars(args)}, OUT / f"{args.name}.pt")
+            evaluate(model, device, real, synth_val, split=args.split is not None)
+            torch.save({"model": model.state_dict(), "step": step, "args": checkpoint_args(args)},
+                       OUT / f"{args.name}.pt")
     print(f"saved {OUT / (args.name + '.pt')}")
 
 
@@ -604,6 +823,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["train", "eval", "predict", "selftest"])
     ap.add_argument("--name", default="pose_net")
+    ap.add_argument("--data", type=Path, default=ROOT / "data", help="library folder (crops, pose_fitted, candidates)")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels", help="folder with labels.jsonl")
     ap.add_argument("--steps", type=int, default=6000)
     ap.add_argument("--lr", type=float, default=8e-5)
     ap.add_argument("--n-synth", type=int, default=20)
@@ -624,7 +845,14 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init", type=Path, help="start from this checkpoint")
     ap.add_argument("--pseudo", type=Path, help="npz with angles+conf replacing the stored solver poses")
+    ap.add_argument("--split", type=Path,
+                    help="split.json: train on the train-split human labels and keep pictures near held-out "
+                         "label images out of the pseudo-labels (HQ branch)")
+    ap.add_argument("--n-human", type=int, default=4, help="with --split: human labels per step")
+    ap.add_argument("--human-weight", type=float, default=2.0, help="with --split: human loss weight")
     args = ap.parse_args()
+    global DATA, LABELS
+    DATA, LABELS = args.data, args.labels
     sys.stdout.reconfigure(errors="replace")
     if args.mode == "selftest":
         self_test()
@@ -639,7 +867,11 @@ def main() -> None:
         evaluate(model, device, load_real(), load_synth(names=HOLDOUT_MODELS))
         return
     real = load_real()
-    rots, gap = predict(model, real["crops"], device)
+    idx = real["index"]
+    turn = idx["turn"] if "turn" in idx.files else None   # faces found turned (estimate_pose --turns)
+    if turn is not None and turn.any():
+        print(f"{int((turn != 0).sum()):,} turned faces: first look turned upright", flush=True)
+    rots, gap = predict(model, real["crops"], device, turn_deg=turn)
     (DATA / "pose_net").mkdir(exist_ok=True)
     np.savez_compressed(DATA / "pose_net/library.npz", image=real["index"]["image"], face=real["index"]["face"],
                         bbox=real["index"]["bbox"], rot=rots.astype(np.float32), flip_gap=gap.astype(np.float32),

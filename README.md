@@ -292,6 +292,38 @@ python -m manneko.pipeline.danbooru_pipeline select
 
 `python -m manneko.pose.fit_template` refits the 3D template (`data/template_fitted.json`).
 
+### HQ library
+
+A separate, local-only library of high-quality faces (pixiv rankings and osu! backgrounds) with its
+own labels and its own fine-tuned network. `data_hq/` and `labels_hq/images/` are never published or
+committed, and nothing from them reaches `labels/`, Danbooru training or the public build.
+
+```powershell
+python -m manneko.pipeline.pixiv_ranking crawl --start 2025-11-01 --end 2025-11-30   # ranking pages
+python -m manneko.pipeline.pixiv_ranking download    # stages in data_hq/incoming; skips works already imported
+python -m manneko.pipeline.hq import-pixiv           # --src to read another folder
+python -m manneko.pipeline.hq import-osu --songs "<path to osu!\Songs>"
+python -m manneko.pipeline.hq measure                # poses, crops, network, fusion
+```
+
+`python -m manneko.pipeline.pixiv_ranking report` prints the pixiv yield (osu! backgrounds left out)
+and writes `data/pixiv/gallery.html`; start the `pixiv-gallery` server in `.claude/launch.json` and
+open http://127.0.0.1:8020/data/pixiv/gallery.html.
+
+Double-click `launchers/8 - review hq faces.bat` (port 8008, so it can run next to the regular
+labeller). Label in this order: the random queue first, about 50 faces, which become the neutral
+test set; then about 100 from the uncertain queue. Labels go to `labels_hq/labels.jsonl`.
+
+```powershell
+python -m manneko.pipeline.hq round                  # --force-train trains below the minimums
+```
+
+`round` prints the label counts (train, held-out unsure, random), trains a candidate, and compares
+its mean rotation error with the current HQ model on the held-out unsure and random labels. It then
+says whether the candidate was promoted to `models/pose_net/pose_net_hq.pt` and why. It promotes
+only if it wins on unsure labels and is not more than 1 degree worse on random ones, with at least
+20 held-out unsure and 30 random labels.
+
 ## Development
 
 Run every command from the repo root.

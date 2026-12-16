@@ -20,7 +20,7 @@ const DEFAULTS = {
   rollDefaults: 2,
   mirror: true,
   style: "loomis",
-  sort: "closest", confidence: "all", detail: "all", minPixels: "0",
+  sort: "random", confidence: "all", detail: "all", minPixels: "0",
 };
 const PAGE_SIZE = 120;
 const PRESETS = [
@@ -43,6 +43,9 @@ function loadSettings() {
     // "Ignore roll" and "Straighten tilted faces" are on by default (2026-12-13). Saved settings
     // from before then stored both as off: switch them on once, then leave the choice alone.
     if ((saved.rollDefaults || 0) < 2) { saved.straighten = true; saved.ignoreRoll = true; saved.rollDefaults = 2; }
+    // Random (favouring well-drawn faces) is the default order from 2026-12-16. Saved settings from
+    // before then hold the old default, Closest angle: switch it once, then leave the choice alone.
+    if ((saved.sortDefaults || 0) < 1) { if (!saved.sort || saved.sort === "closest") saved.sort = "random"; saved.sortDefaults = 1; }
     return {
       ...DEFAULTS,
       ...saved,
@@ -193,6 +196,7 @@ async function loadRefs() {
     tagFilters.setAvailable(refs.some((r) => r.tags != null));
     await refreshFeedback(feedback);
     $("quality-run").disabled = false;
+    $("keep-run").disabled = false;
     $("status").textContent = `${refs.length.toLocaleString()} references`;
     if (!refs.length) showEmptyLibrary(data.source);
   } catch (err) {
@@ -201,7 +205,10 @@ async function loadRefs() {
   }
   buildPool();
   update(true);
-  if (refs.length && new URLSearchParams(location.search).get("quality") === "1") startQuality();
+  const params = new URLSearchParams(location.search);
+  if (refs.length && params.get("quality") === "1") startQuality();
+  fillSourcePicker();
+  if (refs.length && params.get("keep") === "1") startKeep();
 }
 
 function showEmptyLibrary(source) {
@@ -326,19 +333,29 @@ function computeMatches() {
   if (settings.sort === "fit") matches.sort((a, b) => b.r.confidence - a.r.confidence || a.dist - b.dist);
   else if (settings.sort === "uncertain") matches.sort((a,b) => a.r.confidence - b.r.confidence || a.dist - b.dist);
   else if (settings.sort === "largest") matches.sort((a,b) => (b.r.metrics?.[0] ?? 0) - (a.r.metrics?.[0] ?? 0) || a.dist - b.dist);
-  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a.r.key) - randomRank(b.r.key));
+  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a.r) - randomRank(b.r));
   else if (settings.sort === "fresh") matches.sort(practice.freshOrder(randomRank));
   else matches.sort((a, b) => a.dist - b.dist);
 }
 
 // Random order: each face gets a random rank once per page load (or per Shuffle), so the
-// order is new every visit but stays put while you drag the head around.
+// order is new every visit but stays put while you drag the head around. The draw favours faces
+// the quality model scores well (r.qp, 0 poor .. 1 good): the rank is -ln(u) / weight, so a face
+// of weight 1 comes before one of weight 0.4 about 2.5 times as often (weighted sampling without
+// replacement, Efraimidis & Spirakis). Nothing is hidden; lower scores just come up less often.
+const QUALITY_WEIGHTS = [[0.8, 1], [0.7, 0.4], [0.5, 0.15]];   // [lowest score, weight]
+const WEIGHT_BELOW = 0.05, WEIGHT_UNSCORED = 0.4;
+function qualityWeight(qp) {
+  if (qp == null) return WEIGHT_UNSCORED;
+  for (const [floor, weight] of QUALITY_WEIGHTS) if (qp >= floor) return weight;
+  return WEIGHT_BELOW;
+}
 const randomRanks = new Map();
-function randomRank(key) {
-  let rank = randomRanks.get(key);
+function randomRank(r) {
+  let rank = randomRanks.get(r.key);
   if (rank === undefined) {
-    rank = Math.random();
-    randomRanks.set(key, rank);
+    rank = -Math.log(1 - Math.random()) / qualityWeight(r.qp);
+    randomRanks.set(r.key, rank);
   }
   return rank;
 }
@@ -499,6 +516,8 @@ $("shuffle").onclick = () => {
 let viewerIndex = -1;
 let viewerStep = 1; // which way you last stepped: the drawing after this one is fetched ahead
 let run = null, imageReady = false, ratingsChanged = false;
+let keepMode = null; // "model" or "detail" while the Keep / skip queue runs
+const keepTally = { keep: 0, skip: 0 };
 const quality = qualityControls((key, value) => {
   if (value) ratings[key] = value; else delete ratings[key];
   ratingsChanged = true;
@@ -513,12 +532,100 @@ function startQuality() {
     $("status").textContent = "No unrated visible crops left.";
     return;
   }
+  shuffle(items);
+  run = items;
+  openViewer(0);
+}
+function shuffle(items) {
   for (let i = items.length-1; i > 0; i--) {
     const j = Math.floor(Math.random()*(i+1));
     [items[i], items[j]] = [items[j], items[i]];
   }
-  run = items;
+  return items;
+}
+
+// Keep / skip: one arrow key per face, saved as a Good or Poor overall rating for the quality
+// model (`hq quality`). "Keep" means a good reference: the face is clear and well shown, not only
+// well drawn. Once the model is trained the queue asks about the faces scored nearest KEEP_EDGE,
+// the cut where the site starts showing a face; before that, medium-detail faces, where the
+// hand-made detail rule is least sure.
+const KEEP_EDGE = 0.7;
+const KEEP_BAND = 0.15;     // faces scored within this of KEEP_EDGE are the edge cases
+const KEEP_MIN_POOL = 300;  // a narrow band is topped up with the next-nearest faces
+const KEEP_EXPLORE = 5;     // every 5th face is any face, so the model sees the whole range
+// Where a face comes from: danbooru, pixiv, osu or twitter (the server's sources.csv).
+const sourceOf = r => r.origin || "danbooru";
+const SOURCE_NAMES = { danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "Twitter" };
+function fillSourcePicker() {
+  const present = [...new Set(refs.map(sourceOf))].sort();
+  const pick = $("keep-source");
+  pick.innerHTML = `<option value="mixed">${present.length > 1 ? "All, taking turns" : "All"}</option>`
+    + (present.length > 1 ? present.map(s => `<option value="${s}">${SOURCE_NAMES[s] || s} only</option>`).join("") : "");
+  const saved = localStorage.getItem("keepSource");
+  pick.value = present.includes(saved) ? saved : "mixed";
+}
+
+function startKeep() {
+  const source = $("keep-source").value;
+  localStorage.setItem("keepSource", source);
+  const open = refs.filter(r => !hiddenFaces.has(r.key) && !ratings[r.key] && r.metrics
+    && (source === "mixed" || sourceOf(r) === source));
+  const modelled = open.filter(r => r.qp != null);
+  keepMode = modelled.length ? "model" : "detail";
+  let edge;
+  if (keepMode === "model") {
+    const byDistance = modelled.sort((a, b) => Math.abs(a.qp - KEEP_EDGE) - Math.abs(b.qp - KEEP_EDGE));
+    const inBand = byDistance.filter(r => Math.abs(r.qp - KEEP_EDGE) <= KEEP_BAND).length;
+    edge = byDistance.slice(0, Math.max(inBand, KEEP_MIN_POOL));
+  } else {
+    edge = open.filter(r => r.detail === "medium");
+  }
+  // Random order inside the edge pool, taking turns between the sources when mixed, with a face
+  // from anywhere every KEEP_EXPLORE-th turn.
+  const bySource = [...new Set(edge.map(sourceOf))].map(k => shuffle(edge.filter(r => sourceOf(r) === k)));
+  const edgeOrder = [];
+  for (let i = 0; bySource.some(l => i < l.length); i++)
+    for (const l of bySource) if (i < l.length) edgeOrder.push(l[i]);
+  // The random picks come from the whole pool (an early model can score nearly every face
+  // inside the band); a face is only ever queued once.
+  const anywhere = shuffle([...open]), placed = new Set(), items = [];
+  const add = r => { if (!placed.has(r.key)) { placed.add(r.key); items.push(r); } };
+  for (let i = 0; i < edgeOrder.length; i++) {
+    if (i % KEEP_EXPLORE === KEEP_EXPLORE - 1)
+      while (anywhere.length) { const r = anywhere.pop(); if (!placed.has(r.key)) { add(r); r._random = true; break; } }
+    add(edgeOrder[i]);
+  }
+  if (!items.length) {
+    keepMode = null;
+    $("status").textContent = "No unrated faces left for Keep / skip.";
+    return;
+  }
+  run = items.map(r => ({r, dist:0, edge: !r._random}));
+  for (const r of items) delete r._random;
   openViewer(0);
+}
+function keepRate(rating) {
+  const r = run?.[viewerIndex]?.r;
+  if (!r) return;
+  const was = ratings[r.key];
+  ratings[r.key] = rating;
+  ratingsChanged = true;
+  feedbackVersion = "";
+  if (was !== rating) {
+    if (was === "good") keepTally.keep--; else if (was === "poor") keepTally.skip--;
+    if (rating === "good") keepTally.keep++; else keepTally.skip++;
+  }
+  // Saved in the background so the next face shows at once; a failure puts the face back.
+  fetch("/api/quality", { method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ key: r.key, rating, via: "keep" }) })
+    .then(async res => { if (!res.ok) throw new Error((await res.json()).error || res.statusText); })
+    .catch(err => {
+      if (was) ratings[r.key] = was; else delete ratings[r.key];
+      if (rating === "good") keepTally.keep--; else keepTally.skip--;
+      $("keep-status").textContent = `Could not save ${r.key}: ${err.message}`;
+      $("keep-status").classList.add("error");
+    });
+  stepQuality();
 }
 function stepQuality() {
   if (!run) return;
@@ -526,10 +633,17 @@ function stepQuality() {
   else $("viewer").close();
 }
 $("quality-run").onclick = startQuality;
+$("keep-run").onclick = startKeep;
+$("keep-source").onchange = () => { $("keep-source").blur(); startKeep(); };
+$("keep-yes").onclick = () => keepRate("good");
+$("keep-no").onclick = () => keepRate("poor");
+$("keep-unsure").onclick = () => stepQuality();
+$("keep-back").onclick = () => { if (viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-back").onclick = () => { if (!quality.busy && viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-skip").onclick = () => { if (!quality.busy) stepQuality(); };
 $("viewer").addEventListener("close", () => {
   run = null;
+  keepMode = null;
   quality.show(null);
   if (ratingsChanged) {
     ratingsChanged = false;
@@ -549,8 +663,18 @@ function openViewer(i) {
   imageReady = false;
   quality.show(null);
   $("viewer").classList.toggle("quality-run", !!run);
-  $("quality-tools").hidden = !run;
-  if (run) {
+  $("viewer").classList.toggle("keep-run", !!keepMode);
+  $("quality-tools").hidden = !run || !!keepMode;
+  $("keep-tools").hidden = !keepMode;
+  if (keepMode) {
+    const pick = ratings[r.key];
+    $("keep-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · ${keepTally.keep} kept · ${keepTally.skip} skipped`
+      + ` · ${SOURCE_NAMES[sourceOf(r)] || sourceOf(r)}`
+      + (keepMode === "model" ? ` · model score ${r.qp != null ? r.qp.toFixed(2) : "none"}${run[i].edge ? "" : " (random pick)"}`
+        : run[i].edge ? " · medium detail (no quality model yet)" : " · random pick")
+      + (pick ? ` · this face: ${pick === "good" ? "kept" : pick === "poor" ? "skipped" : pick}` : "");
+    $("keep-back").disabled = i === 0;
+  } else if (run) {
     $("quality-back").disabled = i === 0;
     $("quality-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · Shuffled library · Skip defers this face`;
   }
@@ -565,7 +689,7 @@ function openViewer(i) {
     <div class="v-conf"><span class="sw sw-${band}"></span>${band[0].toUpperCase() + band.slice(1)} pose confidence · ${r.detail} reference quality</div>
     ${r.profile_points ? `<p class="note">Profile estimate from ${r.profile_points} visible landmarks. The angle may be less precise.</p>` : ""}`;
   $("viewer-diag").innerHTML = `<div>Pose confidence ${r.confidence}/100${r.reasons.length ? " · " + escapeHtml(r.reasons.join(" · ")) : ` · ${r.points ?? "?"} landmarks`}</div>
-    ${r.metrics ? `<div>${r.metrics[0]} px short side · ${r.metrics[1]}% of image · edge score ${r.metrics[2].toFixed(1)}</div>` : ""}
+    ${r.metrics ? `<div>${r.metrics[0]} px short side · ${r.metrics[1]}% of image · edge score ${r.metrics[2].toFixed(1)}${r.metrics[3] != null ? ` · sharpness ${Math.round(r.metrics[3])}` : ""}</div>` : ""}
     <div>${r.fitted ? "Fitted" : "Original"} template · fit error ${r.fit_error.toFixed(3)}</div>`;
   const review = $("review-face");
   review.hidden = reserved.has(r.key);
@@ -580,7 +704,9 @@ function openViewer(i) {
   }
   $("visibility").textContent = hiddenFaces.has(r.key) ? "Restore face" : "Remove & next (X)";
   $("viewer-link").href = r.url || `https://danbooru.donmai.us/posts/${r.id}`;
-  if (run) $("viewer-angles").textContent = "Rate this face as a drawing reference";
+  $("viewer-link").textContent = `Open on ${{ danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "X" }[sourceOf(r)] || "the source"}`;
+  if (run) $("viewer-angles").textContent = keepMode ? "Keep as a reference? Is the face clear and well shown?"
+    : "Rate this face as a drawing reference";
   if (!$("viewer").open) $("viewer").showModal();
   if (!run) {
     practice.opened(r, i);
@@ -688,7 +814,7 @@ function showImage(r) {
     orientViewer(r, 0);
     canvasEl.style.visibility = "visible";
     imageReady = true;
-    quality.show(r.key, ratings[r.key], !!run);
+    if (!keepMode) quality.show(r.key, ratings[r.key], !!run);
     imgEl.onerror = null;
     fetchAhead();
   };
@@ -797,6 +923,13 @@ $("viewer-use").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (!$("viewer").open) return;
+  if (keepMode) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const act = { ArrowRight: () => keepRate("good"), ArrowLeft: () => keepRate("poor"),
+      ArrowDown: () => stepQuality(), " ": () => stepQuality(), Backspace: () => $("keep-back").click() }[e.key];
+    if (act) { e.preventDefault(); act(); }
+    return;
+  }
   if (removal.busy || quality.busy || (imageReady && quality.shortcut(e))) return;
   if (e.key.toLowerCase() === "x" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (!e.repeat && (run || !$("hiddenOnly").checked)) $("visibility").click();
@@ -855,7 +988,7 @@ function syncControls() {
 const LABELS = {
   confidence: { high: "high confidence", medium: "medium confidence", usable: "medium or high confidence", low: "low confidence" },
   detail: { high: "high quality", medium: "medium quality", usable: "medium or high quality", limited: "limited quality", unknown: "unmeasured quality" },
-  sort: { fit: "most confident first", uncertain: "least confident first", largest: "largest face first", random: "random order" },
+  sort: { fit: "most confident first", uncertain: "least confident first", largest: "largest face first", closest: "closest angle first", fresh: "new to me first" },
 };
 function filtersActive() {
   return settings.confidence !== "all" || settings.detail !== "all" || Number(settings.minPixels) > 0 ||
@@ -875,7 +1008,7 @@ function renderSummary() {
   const q = $("search").value.trim();
   if (q) parts.push(`“${q}”`);
   parts.push(...tagFilters.describe());
-  if (settings.sort !== "closest") parts.push(LABELS.sort[settings.sort]);
+  if (settings.sort !== DEFAULTS.sort) parts.push(LABELS.sort[settings.sort]);
   if ($("hiddenOnly").checked) parts.push("hidden faces");
   $("summary").textContent = parts.join(" · ");
   $("reset-filters").hidden = !filtersActive();

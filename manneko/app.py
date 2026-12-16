@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 
 from manneko.pose import estimate_pose as ep
+from manneko.pipeline.layout import excluded_ids
 from manneko import ROOT
 
 WEB_DIR = ROOT / "web"
@@ -50,9 +51,12 @@ CONTENT_TYPES = {
 
 class PoseService:
     def __init__(self, detector, template: dict, min_score: float, min_face_score: float,
-                 focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None):
+                 focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None,
+                 turns=False):
         # network: (model, device) from pose_net.load_model, or None for the solver alone.
+        # turns: also look for upside-down and sideways faces (estimate_pose --turns).
         self.network = network
+        self.turns = turns
         self.adaptive = adaptive
         self.robust = robust
         self.weighted = weighted
@@ -80,19 +84,34 @@ class PoseService:
             self._uploads.popitem(last=False)
 
         with self._detector_lock:
-            faces = self.detector(img)
+            if self.turns:
+                faces = ep.detect_faces(self.detector, img, True, self.min_face_score,
+                                        landmark_min_score=self.min_score)
+            else:
+                faces = self.detector(img)
 
         h, w = img.shape[:2]
         K = ep.camera_matrix(w, h, self.focal_scale)
-        out = []
+        out, face_turns = [], []
         for face in faces:
             bbox = face["bbox"]
             det_score = float(bbox[4]) if len(bbox) > 4 else 1.0
             if det_score < self.min_face_score:
                 continue
+            turn = face.get("turn", 0)
+            # A turned face is solved in the picture it was found in (as estimate_pose's _analyze),
+            # then its points and pose are mapped back to the uploaded picture.
+            view_K = ep.camera_matrix(face["view"].shape[1], face["view"].shape[0], self.focal_scale) if turn else K
             pts = ep.semantic_points(face["keypoints"], self.min_score)
-            pose = ep.solve_pose(pts, self.template, K, weighted=self.weighted, robust=self.robust, adaptive=self.adaptive)
+            pose = ep.solve_pose(pts, self.template, view_K, weighted=self.weighted, robust=self.robust,
+                                 adaptive=self.adaptive)
             h_yaw, h_roll = ep.heuristic_angles(pts, self.template)
+            keypoints = face["keypoints"]
+            if turn:
+                pose = ep.pose_back(pose, turn) if pose else None
+                h_yaw, h_roll = ep.heuristic_back(h_yaw, h_roll, turn)
+                keypoints = ep.points_back(keypoints, turn, w, h)
+                pts = {name: (ep.points_back(p[None], turn, w, h)[0], score) for name, (p, score) in pts.items()}
             weights = {}
             if pose and (self.robust or "height" in pose):
                 weights = pose["weights"]
@@ -101,7 +120,7 @@ class PoseService:
             entry = {
                 "bbox": [float(v) for v in bbox[:4]],
                 "det_score": det_score,
-                "keypoints": face["keypoints"].astype(float).tolist(),
+                "keypoints": keypoints.astype(float).tolist(),
                 "robust": self.robust,
                 "weights": weights,
                 "points": {name: p.tolist() for name, (p, _) in pts.items()},
@@ -122,10 +141,13 @@ class PoseService:
             if pose and "height" in pose:
                 entry["height"] = pose["height"]
                 entry["template"] = ep.scaled_template(self.template, pose["height"])
+            if self.turns:
+                entry["turn"] = turn
             out.append(entry)
+            face_turns.append(turn)
 
         if self.network is not None and out:
-            self._combine(img, out)
+            self._combine(img, out, face_turns if any(face_turns) else None)
 
         return {
             "sha1": sha1,
@@ -136,11 +158,12 @@ class PoseService:
             "faces": out,
         }
 
-    def _combine(self, img, entries) -> None:
+    def _combine(self, img, entries, face_turns=None) -> None:
         """Second opinion from the pose network, then one combined pose per face (pose_fusion).
 
         The combined angles replace entry["pose"]'s yaw/pitch/roll, so the checker starts from
         them; the solver's and the network's own angles are kept beside it for display.
+        face_turns: per entry, the turn the face was found at (--turns), or None.
         """
         from manneko.pose import pose_data
         from manneko.pose import pose_fusion
@@ -163,7 +186,8 @@ class PoseService:
                 from manneko.pose import pose_v4
                 angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
             else:
-                rots, gaps = pose_net.predict(model, crops, device)
+                rots, gaps = pose_net.predict(model, crops, device,
+                                              turn_deg=None if face_turns is None else np.array(face_turns))
                 angles = pose_net.matrix_to_angles_np(rots)
         for i, (e, row, net, gap) in enumerate(zip(entries, rows, angles, gaps)):
             solver = e["pose"]
@@ -242,13 +266,22 @@ def image_directory(data_dir):
     return Path(os.environ.get("MANNEKO_IMAGES") or data_dir / "images")
 
 
+def template_file(data_dir):
+    """The fitted template for a library: its own template_fitted.json, else the Danbooru
+    library's (the HQ library is measured with data/template_fitted.json), else None."""
+    for path in (Path(data_dir) / "template_fitted.json", ROOT / "data" / "template_fitted.json"):
+        if path.exists():
+            return path
+    return None
+
+
 def fitted_path(data_dir, enabled):
     """The pose table to read: the combined solver + network table when it exists (fuse_pose.py),
     otherwise the fitted-template solver table."""
     combined = data_dir / ("pose_v4" if USE_V4 else "pose_v2") / "results.csv"
     if enabled and not SOLVER_ONLY and combined.exists():
         return combined
-    if enabled and (data_dir / "template_fitted.json").exists():
+    if enabled and template_file(data_dir) is not None:
         return data_dir / "pose_fitted" / "results.csv"
 
 
@@ -302,8 +335,19 @@ def detail_index(data_dir):
     if not path.exists():
         return {}
     with path.open(encoding="utf8") as fh:
-        return {(r["file"], r["bbox"]): (int(r["pixels"]), float(r["share"]), float(r["detail"]))
+        return {(r["file"], r["bbox"]): (int(r["pixels"]), float(r["share"]), float(r["detail"]),
+                                         float(r["sharpness"]) if r.get("sharpness") else None)
                 for r in csv.DictReader(fh)}
+
+
+# Faces this soft (Laplacian variance at 256 px, scan_detail.sharpness) are hidden from the
+# queues and the browser: upscaled or smeared crops. Below 40 held 58% of the faces skipped
+# in Keep / skip and 3 of 41 kept ones. Older face_detail.csv files have no sharpness.
+BLUR_FLOOR = 40
+
+
+def too_blurry(metrics) -> bool:
+    return bool(metrics) and len(metrics) > 3 and metrics[3] is not None and metrics[3] < BLUR_FLOOR
 
 
 def assess_pose(row):
@@ -334,10 +378,38 @@ def assess_pose(row):
     return max(0, round(score)), reasons
 
 
+def source_index(data_dir) -> dict:
+    """Image id -> where it came from (pixiv, osu, twitter: sources.csv of a local library).
+    A library without sources.csv is the Danbooru one."""
+    path = data_dir / "sources.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fh:
+        return {r["id"]: r.get("source") or "" for r in csv.DictReader(fh)}
+
+
+def quality_predictions(data_dir) -> dict:
+    """(file, bbox) -> predicted overall quality 0 (poor) .. 1 (good), from `hq quality`
+    (quality_model.py train --write). Empty until that model has been trained."""
+    path = data_dir / "quality_pred.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fh:
+        out = {}
+        for r in csv.DictReader(fh):
+            try:
+                value = float(r.get("overall") or "nan")
+            except ValueError:
+                continue
+            if math.isfinite(value):   # a NaN here would make /api/refs invalid JSON
+                out[(r["file"], r["bbox"])] = value
+        return out
+
+
 def assess_detail(metrics):
     if not metrics:
         return "unknown"
-    pixels, share, detail = metrics
+    pixels, share, detail = metrics[:3]
     if pixels < 120 or share < 1.5 or detail < 10:
         return "limited"
     if pixels >= 220 and share >= 5 and detail >= 14:
@@ -353,6 +425,28 @@ def hidden_faces(path):
         else:
             hidden.discard(row["key"])
     return hidden
+
+
+def quality_ratings(label_dir) -> dict:
+    """Face key -> its latest overall rating in label_dir/quality.jsonl ("clear" undoes one)."""
+    latest = {}
+    for row in LabelQueue._read_jsonl(Path(label_dir) / "quality.jsonl"):
+        key = row["key"]
+        if key not in latest or row["saved_ns"] >= latest[key]["saved_ns"]:  # ties: the later line wins
+            latest[key] = row
+    return {k: r["rating"] for k, r in latest.items() if r["rating"] != "clear"}
+
+
+def save_quality(label_dir, key, ref, rating, via=None) -> None:
+    """Append one overall rating for a face (ref: a RefLibrary face with file and bbox)."""
+    record = dict(key=key, rating=rating, saved_ns=time.time_ns(), file=ref["file"],
+                  bbox=ref["bbox"], metrics=ref.get("metrics"), detail=ref.get("detail"))
+    if via:   # the Keep / skip queue: Keep is Good, Skip is Poor; qp is what the model guessed
+        record.update(via=via, predicted=ref.get("qp"))
+    path = Path(label_dir) / "quality.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf8") as fh:
+        fh.write(json.dumps(record) + "\n")
 
 
 AXES = ("yaw", "pitch", "roll")
@@ -397,7 +491,8 @@ class RefLibrary:
         if not self.csv_path.exists():
             return []
         mtime = tuple(map(modified, (self.csv_path, self.fitted, self.original, self.data_dir / "face_detail.csv",
-                                     self.data_dir / "post_tags.csv")))
+                                     self.data_dir / "post_tags.csv", self.data_dir / "layout.csv",
+                                     self.data_dir / "quality_pred.csv", self.data_dir / "sources.csv")))
         if USE_V4:
             labels = self.review_path.with_name("labels.jsonl")
             baseline = self.data_dir / "pose_v2/results.csv"
@@ -409,6 +504,8 @@ class RefLibrary:
                 poses = fitted_rows(self.fitted)
                 original = fitted_rows(self.original)
                 details = detail_index(self.data_dir)
+                predicted = quality_predictions(self.data_dir)
+                sources = source_index(self.data_dir)
                 post_tags = post_tag_index(self.data_dir)
                 reviewed = set()
                 if USE_V4:
@@ -424,14 +521,21 @@ class RefLibrary:
                         if image_id == int(r["id"]) and same_face(box, list(map(float, r["bbox"].split()))):
                             reviewed.add((r["file"], r["face"], r["bbox"]))
                 rows.extend(profile_references(self.data_dir, poses, rows, reviewed))
+                # comic pages, collages, photos (layout.csv; Haruka tags decide where present).
+                # tags_haruka.csv is not in the reload check: it grows every second while tagging.
+                excluded = excluded_ids(self.data_dir)
                 refs, by_key = [], {}
                 for r in rows:
                     try:
+                        if excluded and int(r["id"]) in excluded:
+                            continue
                         identity = (r.get("file"), r.get("face"), r.get("bbox"))
                         fit = poses.get(identity)
                         evidence = fit or original.get(identity)
                         confidence, reasons = assess_pose(evidence)
                         metrics = details.get((identity[0], identity[2]))
+                        if too_blurry(metrics):
+                            continue
                         if fit:
                             r.update(yaw=fit["yaw"], pitch=fit["pitch"], roll=fit["roll"],
                                      fit_error=fit["rel_error"])
@@ -442,6 +546,8 @@ class RefLibrary:
                             "confidence": confidence, "reasons": reasons,
                             "points": int(evidence["n_points"]) if evidence else None,
                             "detail": assess_detail(metrics), "metrics": list(metrics) if metrics else None,
+                            "qp": predicted.get((identity[0], identity[2])),
+                            "origin": sources.get(str(int(r["id"]))) or "danbooru",
                             "key": f"{int(r['id'])}_{int(r.get('face') or 0)}",
                             "id": int(r["id"]),
                             "yaw": float(r["yaw"]),
@@ -611,6 +717,7 @@ class LabelQueue:
         self.library.review_path = label_dir / "reference_reviews.jsonl"
         self.results_path = data_dir / "pose" / "results.csv"
         self.selection_path = data_dir / "selection.csv"
+        self.layout_path = data_dir / "layout.csv"
         self.image_dir = image_directory(data_dir)
         self.labels_path = label_dir / "labels.jsonl"
         self.skips_path = label_dir / "skipped.jsonl"
@@ -623,7 +730,8 @@ class LabelQueue:
         """All measured dataset faces with a priority score, reloaded when results.csv changes."""
         if not self.results_path.exists():
             return {}
-        mtime = modified(self.results_path), modified(self.fitted)
+        detail_path = self.layout_path.with_name("face_detail.csv")
+        mtime = modified(self.results_path), modified(self.fitted), modified(self.layout_path), modified(detail_path)
         if mtime == self._mtime:
             return self._faces
 
@@ -639,13 +747,20 @@ class LabelQueue:
             return float(v) if v not in ("", None) else None
 
         poses = fitted_rows(self.fitted)
-        faces = {}
+        excluded = excluded_ids(self.layout_path.parent)   # comic pages and collages (layout.csv)
+        details = detail_index(self.layout_path.parent)
+        faces, left_out = {}, []
         for r in latest.values():
             file = r["image"].replace("\\", "/")
             stem = Path(file).stem
             if not stem.isdigit() or Path(file).name not in present:
                 continue
             if (num(r["det_score"]) or 0) < self.MIN_FACE_SCORE:
+                continue
+            if int(stem) in excluded or too_blurry(details.get((Path(file).name, r["bbox"]))):
+                # kept out of the queue only; the shuffle below still counts it, so the
+                # random order of the other faces does not move when an image is excluded
+                left_out.append(f"{int(stem)}_{int(r['face'])}")
                 continue
             r = poses.get((file, r["face"], r["bbox"]), r)
             m = meta.get(stem, {})
@@ -690,8 +805,9 @@ class LabelQueue:
                     reasons.append("rare angle")
             f["score"], f["reasons"] = round(score, 3), reasons
 
-        keys = sorted(faces)
+        keys = sorted([*faces, *left_out])
         random.Random(0).shuffle(keys)
+        keys = [k for k in keys if k in faces]
         self._faces, self._random_order, self._mtime = faces, keys, mtime
         return faces
 
@@ -709,28 +825,20 @@ class LabelQueue:
         return out
 
     def quality_ratings(self):
-        latest = {}
-        for row in self._read_jsonl(self.labels_path.with_name("quality.jsonl")):
-            key = row["key"]
-            if key not in latest or row["saved_ns"] >= latest[key]["saved_ns"]:  # ties: the later line wins
-                latest[key] = row
-        return {k: r["rating"] for k, r in latest.items() if r["rating"] != "clear"}
+        return quality_ratings(self.labels_path.parent)
 
     def rate_quality(self, payload):
-        key, rating = payload.get("key"), payload.get("rating")
+        key, rating, via = payload.get("key"), payload.get("rating"), payload.get("via")
         if not isinstance(key, str) or rating not in ("good", "acceptable", "poor", "clear"):
             raise ValueError("Choose a face and a valid quality rating.")
+        if via not in (None, "keep"):
+            raise ValueError("Unknown rating source.")
         self.library.refs()
         with self._lock:
             ref = self.library._by_key.get(key) or self._load().get(key)
             if not ref or not ref["bbox"]:
                 raise ValueError("This face is no longer in the collection.")
-            record = dict(key=key, rating=rating, saved_ns=time.time_ns(), file=ref["file"],
-                          bbox=ref["bbox"], metrics=ref.get("metrics"), detail=ref.get("detail"))
-            path = self.labels_path.with_name("quality.jsonl")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf8") as fh:
-                fh.write(json.dumps(record) + "\n")
+            save_quality(self.labels_path.parent, key, ref, rating, via)
         return {"key": key, "rating": rating}
 
     # Per-aspect reference scores (labels/aspects.jsonl), separate from the overall rating
@@ -1024,12 +1132,15 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
     return Handler
 
 
+NET_NAME = "pose_net"
+
+
 def load_network(device: str):
     """(model, device) for the pose network, or None when it is not installed here.
 
     The checker works without it: estimates then come from the landmark solver alone.
     """
-    name = "pose_net"
+    name = NET_NAME
     if USE_V4:
         from manneko.pose.pose_v4 import CHECKPOINT
         name = CHECKPOINT
@@ -1067,14 +1178,25 @@ def main() -> None:
     ap.add_argument("--focal-scale", type=float, default=3.0)
     ap.add_argument("--data", type=Path, default=ROOT / "data",
                     help="folder with final.csv and images/ for the reference browser")
+    ap.add_argument("--labels", type=Path, default=ROOT / "labels",
+                    help="folder for labels.jsonl, images/ and reference_reviews.jsonl")
+    ap.add_argument("--net", default="pose_net",
+                    help="checkpoint name under models/pose_net (falls back to pose_net if missing)")
     ap.add_argument("--no-detector", action="store_true",
                     help="skip loading the detector (reference browser only; starts instantly)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
+    ap.add_argument("--turns", action="store_true",
+                    help="also find upside-down and sideways faces (detect at 0/90/180/270 degrees)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
-    global SOLVER_ONLY, USE_V4
+    global SOLVER_ONLY, USE_V4, LABEL_DIR, NET_NAME
     SOLVER_ONLY = args.solver_only
+    LABEL_DIR = args.labels
+    NET_NAME = args.net
+    if NET_NAME != "pose_net" and not (ROOT / "models" / "pose_net" / (NET_NAME + ".pt")).exists():
+        print(f"models/pose_net/{NET_NAME}.pt not found; using pose_net.", flush=True)
+        NET_NAME = "pose_net"
     USE_V4 = args.v4
     if USE_V4 and (SOLVER_ONLY or args.original or args.template):
         ap.error("--v4 requires the fitted template and combined poses")
@@ -1083,7 +1205,7 @@ def main() -> None:
 
     template = dict(ep.DEFAULT_TEMPLATE)
     fitted = not args.original and args.template is None
-    path = args.data / "template_fitted.json" if fitted else args.template
+    path = template_file(args.data) if fitted else args.template
     if path and (args.template or path.exists()):
         template.update({k: tuple(v) for k, v in json.loads(path.read_text()).items()})
         print(f"Pose template: {path}", flush=True)
@@ -1103,7 +1225,8 @@ def main() -> None:
         detector = create_detector(args.detector, device=device)
         network = load_network(device) if not (args.no_network or args.solver_only) else None
 
-    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale, weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network)
+    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale, weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network,
+                          turns=args.turns)
     library = RefLibrary(args.data.resolve(), fitted)
     queue = LabelQueue(args.data.resolve(), LABEL_DIR, fitted)
     queue.library = library
