@@ -98,10 +98,12 @@ def model_version(registry: dict, kind: str, fingerprint: dict, today: str) -> i
 
 
 def build_info(web_manifest: dict, final_csv: Path = ROOT / "data" / "final.csv",
-               registry: Path = VERSIONS, today: str | None = None) -> list[str]:
-    """The line under the logo: the pose model (its results, data/final.csv) and the quality filter
-    that picked the images (filter-version.json from twitter-likes-sorter's export_references.py),
-    each by its number in model-versions.json. A new model gets the next number, recorded there."""
+               registry: Path = VERSIONS, today: str | None = None,
+               quality_pred: Path = ROOT / "data" / "quality_pred.csv") -> list[str]:
+    """The line under the logo: the pose model (its results, data/final.csv), the quality filter
+    that picked the images (filter-version.json from twitter-likes-sorter's export_references.py)
+    and the quality model that orders them (data/quality_pred.csv, from `hq quality`), each by its
+    number in model-versions.json. A new model gets the next number, recorded there."""
     today = today or time.strftime("%Y-%m-%d")
     before = registry.read_text(encoding="utf8")
     versions = json.loads(before)
@@ -110,10 +112,18 @@ def build_info(web_manifest: dict, final_csv: Path = ROOT / "data" / "final.csv"
     f = web_manifest.get("filter")
     filt = (f"Quality filter v{model_version(versions, 'quality filter', f, today)} ({f['labels']:,} labels)"
             if f else "Quality filter (unversioned)")
+    lines = [f"Beta · pose model v{pose}", filt]
+    if quality_pred.exists():
+        made = quality_pred.with_suffix(".json")
+        ratings = json.loads(made.read_text(encoding="utf8"))["ratings"].get("overall") if made.exists() else None
+        q = model_version(versions, "quality model",
+                          {"quality_pred_sha256": hashlib.sha256(quality_pred.read_bytes()).hexdigest(),
+                           "ratings": ratings}, today)
+        lines.append(f"Quality model v{q}" + (f" ({ratings:,} ratings)" if ratings else ""))
     if versions != json.loads(before):
         registry.write_text(json.dumps(versions, indent=2) + "\n", encoding="utf8")
         print(f"New model version recorded in {registry.name}: commit it with this deploy.")
-    return [f"Beta · pose model v{pose}", filt]
+    return lines
 
 
 def replace_once(text: str, old: str, new: str, where: str) -> str:
@@ -224,6 +234,8 @@ def main() -> None:
         # missing field as empty) and the post address the page can work out from the id.
         r = {k: v for k, v in r.items() if k != "file" and v is not None
              and not (k == "url" and v == f"https://danbooru.donmai.us/posts/{r['id']}")}
+        if "qp" in r:
+            r["qp"] = round(r["qp"], 2)   # quality model score: the page's Random order favours high ones
         boxes[r["key"]] = r.get("bbox")  # unscaled: what the face crop is cut from
         if r.get("bbox"):
             # Boxes are in data/images pixels (long side <= 1024); the full view is the

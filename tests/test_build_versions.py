@@ -22,8 +22,9 @@ class BuildVersionTest(unittest.TestCase):
             "quality filter": [{"version": 1, "published": "2026-12-12"},
                                {"version": 2, "published": "2026-12-13", **FILTER}]}), encoding="utf8")
 
-    def info(self, manifest):
-        return build.build_info(manifest, final_csv=self.final, registry=self.registry, today="2026-12-20")
+    def info(self, manifest, quality_pred=None):
+        return build.build_info(manifest, final_csv=self.final, registry=self.registry, today="2026-12-20",
+                                quality_pred=quality_pred or self.dir / "no_quality_pred.csv")
 
     def test_known_models_keep_their_numbers(self):
         before = self.registry.read_text(encoding="utf8")
@@ -44,6 +45,19 @@ class BuildVersionTest(unittest.TestCase):
 
     def test_an_unrecorded_filter_says_so(self):
         self.assertEqual(self.info({})[1], "Quality filter (unversioned)")
+
+    def test_the_quality_model_is_numbered_with_its_rating_count(self):
+        pred = self.dir / "quality_pred.csv"
+        pred.write_text("file,face,bbox,overall\n1.jpg,0,1 2 3 4,0.9\n", encoding="utf8")
+        pred.with_suffix(".json").write_text(json.dumps({"ratings": {"overall": 1007}}), encoding="utf8")
+        self.assertEqual(self.info({"filter": FILTER}, pred)[2], "Quality model v1 (1,007 ratings)")
+        self.assertEqual(self.info({"filter": FILTER}, pred)[2], "Quality model v1 (1,007 ratings)")
+        pred.write_text("file,face,bbox,overall\n1.jpg,0,1 2 3 4,0.7\n", encoding="utf8")
+        pred.with_suffix(".json").write_text(json.dumps({"ratings": {"overall": 1100}}), encoding="utf8")
+        self.assertEqual(self.info({"filter": FILTER}, pred)[2], "Quality model v2 (1,100 ratings)")
+
+    def test_no_quality_model_means_no_line(self):
+        self.assertEqual(len(self.info({"filter": FILTER})), 2)
 
     def test_the_shipped_registry_matches_the_published_pose_results(self):
         saved = json.loads(build.VERSIONS.read_text(encoding="utf8"))

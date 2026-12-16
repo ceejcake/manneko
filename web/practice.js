@@ -205,7 +205,7 @@ export function setupPractice({ $, getMatches, openViewer, rebuild, bandOf }) {
       const tier = { high: 0, medium: 1, low: 2 };
       return (a, b) => (seenThen.has(a.r.key) - seenThen.has(b.r.key))
         || (tier[bandOf(a.r)] - tier[bandOf(b.r)])
-        || (randomRank(a.r.key) - randomRank(b.r.key));
+        || (randomRank(a.r) - randomRank(b.r));
     },
     cardClass: (r) => (seen.has(r.key) ? " seen" : ""),
     cardMarks: (r) => (seen.has(r.key) ? '<span class="mark opened">Opened</span>' : "")

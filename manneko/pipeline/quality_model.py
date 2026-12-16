@@ -225,7 +225,7 @@ def do_train(args) -> None:
     for lib in libs:
         lib["metrics"] = lib["metrics"][:, :width]
     lams = np.logspace(-3, 2, 11)
-    models = {}
+    models, rated = {}, {}
 
     print(f"{'target':13} {'n':>4}  {'model rho':>8} {'edge rho':>7}  {'model pairs':>11} {'edge pairs':>10}")
     for target in TARGETS:
@@ -260,6 +260,7 @@ def do_train(args) -> None:
               + (f"  ({where})" if where else "")
               + (f"  ({missing} rated faces not in the crop cache)" if missing else ""))
         models[target] = (X, y - ym, ym, lam, mu, sd)
+        rated[target] = n
     if sum(len(lib["ratings"]["overall"]) for lib in libs) < 200:
         print("\nUnder ~200 ratings per target these scores move a lot between runs of rating. "
               "rho is Spearman rank correlation; pairs is how often the score orders two differently rated faces correctly.")
@@ -294,6 +295,9 @@ def do_train(args) -> None:
                         raise
                     time.sleep(0.25)
             print(f"{len(idx):,} predictions (0 = poor, 1 = good) -> {lib['pred']}")
+            # What made these scores, for the public build's version line (deploy/manneko/build.py).
+            lib["pred"].with_suffix(".json").write_text(json.dumps(
+                {"ratings": rated, "trained": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf8")
 
 
 def main() -> None:

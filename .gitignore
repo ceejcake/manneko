@@ -58,6 +58,7 @@ data_hq/
 labels_hq/images/
 # Quality model output (hq quality / quality_model.py train --write): rebuilt from the ratings
 data/quality_pred.csv
+data/quality_pred.json
 # Haruka tags (hq haruka): rebuilt from the images
 data/tags_haruka.csv
 data/layout.csv

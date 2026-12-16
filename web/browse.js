@@ -20,7 +20,7 @@ const DEFAULTS = {
   rollDefaults: 2,
   mirror: true,
   style: "loomis",
-  sort: "closest", confidence: "all", detail: "all", minPixels: "0",
+  sort: "random", confidence: "all", detail: "all", minPixels: "0",
 };
 const PAGE_SIZE = 120;
 const PRESETS = [
@@ -43,6 +43,9 @@ function loadSettings() {
     // "Ignore roll" and "Straighten tilted faces" are on by default (2026-12-13). Saved settings
     // from before then stored both as off: switch them on once, then leave the choice alone.
     if ((saved.rollDefaults || 0) < 2) { saved.straighten = true; saved.ignoreRoll = true; saved.rollDefaults = 2; }
+    // Random (favouring well-drawn faces) is the default order from 2026-12-16. Saved settings from
+    // before then hold the old default, Closest angle: switch it once, then leave the choice alone.
+    if ((saved.sortDefaults || 0) < 1) { if (!saved.sort || saved.sort === "closest") saved.sort = "random"; saved.sortDefaults = 1; }
     return {
       ...DEFAULTS,
       ...saved,
@@ -330,19 +333,29 @@ function computeMatches() {
   if (settings.sort === "fit") matches.sort((a, b) => b.r.confidence - a.r.confidence || a.dist - b.dist);
   else if (settings.sort === "uncertain") matches.sort((a,b) => a.r.confidence - b.r.confidence || a.dist - b.dist);
   else if (settings.sort === "largest") matches.sort((a,b) => (b.r.metrics?.[0] ?? 0) - (a.r.metrics?.[0] ?? 0) || a.dist - b.dist);
-  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a.r.key) - randomRank(b.r.key));
+  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a.r) - randomRank(b.r));
   else if (settings.sort === "fresh") matches.sort(practice.freshOrder(randomRank));
   else matches.sort((a, b) => a.dist - b.dist);
 }
 
 // Random order: each face gets a random rank once per page load (or per Shuffle), so the
-// order is new every visit but stays put while you drag the head around.
+// order is new every visit but stays put while you drag the head around. The draw favours faces
+// the quality model scores well (r.qp, 0 poor .. 1 good): the rank is -ln(u) / weight, so a face
+// of weight 1 comes before one of weight 0.4 about 2.5 times as often (weighted sampling without
+// replacement, Efraimidis & Spirakis). Nothing is hidden; lower scores just come up less often.
+const QUALITY_WEIGHTS = [[0.8, 1], [0.7, 0.4], [0.5, 0.15]];   // [lowest score, weight]
+const WEIGHT_BELOW = 0.05, WEIGHT_UNSCORED = 0.4;
+function qualityWeight(qp) {
+  if (qp == null) return WEIGHT_UNSCORED;
+  for (const [floor, weight] of QUALITY_WEIGHTS) if (qp >= floor) return weight;
+  return WEIGHT_BELOW;
+}
 const randomRanks = new Map();
-function randomRank(key) {
-  let rank = randomRanks.get(key);
+function randomRank(r) {
+  let rank = randomRanks.get(r.key);
   if (rank === undefined) {
-    rank = Math.random();
-    randomRanks.set(key, rank);
+    rank = -Math.log(1 - Math.random()) / qualityWeight(r.qp);
+    randomRanks.set(r.key, rank);
   }
   return rank;
 }
@@ -975,7 +988,7 @@ function syncControls() {
 const LABELS = {
   confidence: { high: "high confidence", medium: "medium confidence", usable: "medium or high confidence", low: "low confidence" },
   detail: { high: "high quality", medium: "medium quality", usable: "medium or high quality", limited: "limited quality", unknown: "unmeasured quality" },
-  sort: { fit: "most confident first", uncertain: "least confident first", largest: "largest face first", random: "random order" },
+  sort: { fit: "most confident first", uncertain: "least confident first", largest: "largest face first", closest: "closest angle first", fresh: "new to me first" },
 };
 function filtersActive() {
   return settings.confidence !== "all" || settings.detail !== "all" || Number(settings.minPixels) > 0 ||
@@ -995,7 +1008,7 @@ function renderSummary() {
   const q = $("search").value.trim();
   if (q) parts.push(`“${q}”`);
   parts.push(...tagFilters.describe());
-  if (settings.sort !== "closest") parts.push(LABELS.sort[settings.sort]);
+  if (settings.sort !== DEFAULTS.sort) parts.push(LABELS.sort[settings.sort]);
   if ($("hiddenOnly").checked) parts.push("hidden faces");
   $("summary").textContent = parts.join(" · ");
   $("reset-filters").hidden = !filtersActive();

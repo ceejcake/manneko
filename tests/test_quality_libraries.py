@@ -52,6 +52,9 @@ class LibrariesTest(unittest.TestCase):
                 good = [float(r["overall"]) for r in rows if truth[r["file"]] == "good"]
                 poor = [float(r["overall"]) for r in rows if truth[r["file"]] == "poor"]
                 self.assertGreater(np.mean(good), np.mean(poor))
+                # Each library records how many ratings, across every library, made its scores.
+                made = json.loads((data / "quality_pred.json").read_text(encoding="utf-8"))
+                self.assertEqual(made["ratings"]["overall"], 30)
 
 
 if __name__ == "__main__":
