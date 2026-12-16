@@ -21,5 +21,13 @@
       "cutoff": 0.8,
       "min_head_px": 200
     }
+  ],
+  "quality model": [
+    {
+      "version": 1,
+      "published": "2026-12-16",
+      "quality_pred_sha256": "343607fa96cec4280439dc36870412b4b0d4920e404a8b773f230eac703ccebd",
+      "ratings": 1007
+    }
   ]
 }
