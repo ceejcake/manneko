@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import time
 from pathlib import Path
 
@@ -277,11 +278,21 @@ def do_train(args) -> None:
                     part, _, _ = features(data["feats"][idx[s:s + 4096]], lib["metrics"][idx[s:s + 4096]], mu, sd)
                     preds[s:s + 4096] = part @ w + ym
                 out[target] = np.clip(preds / 2, 0, 1)
-            with lib["pred"].open("w", newline="", encoding="utf8") as fh:
+            # Written whole and then swapped in: a running app may read the file at any moment.
+            tmp = lib["pred"].with_suffix(".csv.tmp")
+            with tmp.open("w", newline="", encoding="utf8") as fh:
                 wr = csv.writer(fh)
                 wr.writerow(["file", "face", "bbox", *out])
                 for j, i in enumerate(idx):
                     wr.writerow([data["image"][i], data["face"][i], data["bbox"][i], *(f"{out[t][j]:.3f}" for t in out)])
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, lib["pred"])
+                    break
+                except PermissionError:   # Windows: a reader still has it open
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.25)
             print(f"{len(idx):,} predictions (0 = poor, 1 = good) -> {lib['pred']}")
 
 

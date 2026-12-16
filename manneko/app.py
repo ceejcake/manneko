@@ -427,6 +427,28 @@ def hidden_faces(path):
     return hidden
 
 
+def quality_ratings(label_dir) -> dict:
+    """Face key -> its latest overall rating in label_dir/quality.jsonl ("clear" undoes one)."""
+    latest = {}
+    for row in LabelQueue._read_jsonl(Path(label_dir) / "quality.jsonl"):
+        key = row["key"]
+        if key not in latest or row["saved_ns"] >= latest[key]["saved_ns"]:  # ties: the later line wins
+            latest[key] = row
+    return {k: r["rating"] for k, r in latest.items() if r["rating"] != "clear"}
+
+
+def save_quality(label_dir, key, ref, rating, via=None) -> None:
+    """Append one overall rating for a face (ref: a RefLibrary face with file and bbox)."""
+    record = dict(key=key, rating=rating, saved_ns=time.time_ns(), file=ref["file"],
+                  bbox=ref["bbox"], metrics=ref.get("metrics"), detail=ref.get("detail"))
+    if via:   # the Keep / skip queue: Keep is Good, Skip is Poor; qp is what the model guessed
+        record.update(via=via, predicted=ref.get("qp"))
+    path = Path(label_dir) / "quality.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
 AXES = ("yaw", "pitch", "roll")
 
 
@@ -803,12 +825,7 @@ class LabelQueue:
         return out
 
     def quality_ratings(self):
-        latest = {}
-        for row in self._read_jsonl(self.labels_path.with_name("quality.jsonl")):
-            key = row["key"]
-            if key not in latest or row["saved_ns"] >= latest[key]["saved_ns"]:  # ties: the later line wins
-                latest[key] = row
-        return {k: r["rating"] for k, r in latest.items() if r["rating"] != "clear"}
+        return quality_ratings(self.labels_path.parent)
 
     def rate_quality(self, payload):
         key, rating, via = payload.get("key"), payload.get("rating"), payload.get("via")
@@ -821,14 +838,7 @@ class LabelQueue:
             ref = self.library._by_key.get(key) or self._load().get(key)
             if not ref or not ref["bbox"]:
                 raise ValueError("This face is no longer in the collection.")
-            record = dict(key=key, rating=rating, saved_ns=time.time_ns(), file=ref["file"],
-                          bbox=ref["bbox"], metrics=ref.get("metrics"), detail=ref.get("detail"))
-            if via:   # the Keep / skip queue: Keep is Good, Skip is Poor; qp is what the model guessed
-                record.update(via=via, predicted=ref.get("qp"))
-            path = self.labels_path.with_name("quality.jsonl")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf8") as fh:
-                fh.write(json.dumps(record) + "\n")
+            save_quality(self.labels_path.parent, key, ref, rating, via)
         return {"key": key, "rating": rating}
 
     # Per-aspect reference scores (labels/aspects.jsonl), separate from the overall rating

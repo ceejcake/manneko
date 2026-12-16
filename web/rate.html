@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keep / skip · Manneko</title>
+  <link rel="icon" href="data:,">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem("refBrowserTheme") === "dark" ? "dark" : "light"; }
+    catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <style>
+    @font-face { font-family: "Libre Franklin"; font-weight: 100 900; font-display: swap; src: url("fonts/libre-franklin-latin.woff2") format("woff2"); }
+    @font-face { font-family: "Archivo Narrow"; font-weight: 400 700; font-display: swap; src: url("fonts/archivo-narrow-latin.woff2") format("woff2"); }
+    :root {
+      --paper: #EDEDEA; --paper-hi: #F8F8F6; --ink: #1B1B1B; --ink-2: #53514C; --ink-3: #8A8780;
+      --spot: #CF3A1F; --tint: #F3D8CE; --stage: #CBCBC6; color-scheme: light;
+    }
+    [data-theme="dark"] {
+      --paper: #151413; --paper-hi: #1E1C1A; --ink: #ECE9E1; --ink-2: #B3AEA4; --ink-3: #6A665F;
+      --spot: #FF6A4A; --tint: #2C1914; --stage: #0E0D0C; color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--paper); color: var(--ink); font: 15px/1.45 "Libre Franklin", system-ui, sans-serif;
+           display: grid; grid-template-columns: 1fr 360px; }
+    #stage { position: relative; overflow: hidden; background: var(--stage); }
+    #canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #canvas img { display: block; }
+    #box { position: absolute; border: 2px solid var(--spot); pointer-events: none; }
+    #stage-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-2); padding: 2rem; text-align: center; }
+    aside { padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem; border-left: 1.5px solid var(--ink); overflow-y: auto; }
+    h1 { font: 600 13px/1 "Archivo Narrow", sans-serif; letter-spacing: .08em; text-transform: uppercase; margin: 0; color: var(--ink-2); }
+    .question { font-size: 18px; font-weight: 600; margin: 0; }
+    .choices { display: grid; grid-template-columns: 1fr auto 1fr; gap: .5rem; }
+    button, .link { font: inherit; color: var(--ink); background: var(--paper-hi); border: 1.5px solid var(--ink);
+                    padding: .55rem .8rem; cursor: pointer; text-decoration: none; text-align: center; }
+    button.quiet, .link { border-color: var(--ink-3); }
+    button:disabled { opacity: .45; cursor: default; }
+    button:focus-visible, .link:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .note { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+    .meta { margin: 0; }
+    .meta .sub { color: var(--ink-2); font-size: 13.5px; }
+    .flash { animation: flash .35s ease-out; }
+    @keyframes flash { from { background: var(--tint); } }
+    .error { color: var(--spot); }
+    section.model { border-top: 1.5px solid var(--ink-3); padding-top: 1rem; display: flex; flex-direction: column; gap: .6rem; margin-top: auto; }
+    kbd { font: 12px "Archivo Narrow", sans-serif; border: 1px solid var(--ink-3); padding: 0 .3rem; }
+  </style>
+</head>
+<body>
+  <main id="stage" aria-label="Image">
+    <div id="canvas"><img id="img" alt=""><div id="box"></div></div>
+    <p id="stage-note">Loading…</p>
+  </main>
+  <aside>
+    <h1>Keep / skip · every library</h1>
+    <p class="question">Keep as a reference? Is the face clear and well shown?</p>
+    <div class="choices">
+      <button id="skip" type="button">← Skip</button>
+      <button id="unsure" class="quiet" type="button">↓ Not sure</button>
+      <button id="keep" type="button">Keep →</button>
+    </div>
+    <div class="row">
+      <button id="back" class="quiet" type="button">Back <kbd>Backspace</kbd></button>
+      <button id="zoom" class="quiet" type="button">Whole image <kbd>Z</kbd></button>
+      <a id="source" class="link" target="_blank" rel="noopener">Open on the source</a>
+    </div>
+    <div class="meta" id="meta"></div>
+    <p class="note" id="progress"></p>
+    <p class="note" id="message" role="status"></p>
+    <section class="model" aria-label="Quality model">
+      <p class="note" id="model"></p>
+      <p class="note" id="rated"></p>
+      <div class="row"><button id="retrain" class="quiet" type="button">Retrain now <kbd>R</kbd></button></div>
+    </section>
+  </aside>
+  <script src="rate.js"></script>
+</body>
+</html>
