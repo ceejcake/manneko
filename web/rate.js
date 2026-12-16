@@ -39,23 +39,21 @@ function noteStatus(s) {
   }
   version = s.version;
   const sum = s.summary;
-  let text = s.training ? "Retraining the quality model on every rating…"
-    : s.trained_at ? `Model last trained ${ago(s.trained_at)}` : "No quality model yet";
+  const lines = [s.training ? "Retraining on every rating…"
+    : s.trained_at ? `Trained ${ago(s.trained_at)}${sum ? ` on ${sum.n.toLocaleString()} ratings` : ""}.` : "Not trained yet."];
   if (sum && !s.training)
-    text += ` on ${sum.n} ratings: it orders ${Math.round(sum.pairs * 100)}% of keep/skip pairs right`
-      + ` (face detail alone ${Math.round(sum.edge_pairs * 100)}%).`;
-  else if (!s.training) text += ".";
+    lines.push(`Orders ${Math.round(sum.pairs * 100)}% of keep/skip pairs right (face detail alone: ${Math.round(sum.edge_pairs * 100)}%).`);
   if (!s.training) {
     const left = s.retrain_every - s.since_train;
-    text += ` Retrains by itself after ${left} more rating${left === 1 ? "" : "s"}.`;
+    lines.push(`Retrains itself in ${left} rating${left === 1 ? "" : "s"}.`);
   }
-  $("model").textContent = text;
+  $("model").textContent = lines.join(" ");
   if (s.error) {
     const err = Object.assign(document.createElement("span"), { className: "error", textContent: ` Last retrain failed: ${s.error}` });
     $("model").append(err);
   }
   const total = Object.values(s.rated).reduce((a, b) => a + b, 0);
-  $("rated").textContent = `${total.toLocaleString()} rated in all: `
+  $("rated").textContent = `${total.toLocaleString()} rated: `
     + Object.entries(s.rated).map(([k, n]) => `${LIBRARIES[k] || k} ${n.toLocaleString()}`).join(" · ");
   $("retrain").disabled = s.training;
   if (s.training) poll();   // so the queue switches to the new scores when it ends
@@ -109,17 +107,20 @@ function show(i) {
   $("source").textContent = `Open on ${source}`;
   $("source").href = f.url;
   $("source").hidden = !f.url;
-  $("meta").innerHTML = "";
-  $("meta").append(Object.assign(document.createElement("div"), { textContent: f.artist || "unknown artist" }));
-  if (f.characters) $("meta").append(Object.assign(document.createElement("div"), { className: "sub", textContent: f.characters }));
+  showTally();
   const m = f.metrics;
-  $("progress").textContent = [
-    `${tally.good} kept · ${tally.poor} skipped this session`,
-    `${source} (${LIBRARIES[f.lib] || f.lib} library)`,
-    f.qp != null ? `model score ${f.qp.toFixed(2)}${f.edge ? "" : " (random pick)"}` : f.edge ? "medium detail" : "random pick",
-    m ? `face ${m[0]} px${m[3] != null ? `, sharpness ${Math.round(m[3])}` : ""}` : "",
-    f.rating ? `this face: ${f.rating === "good" ? "kept" : "skipped"}` : "",
-  ].filter(Boolean).join(" · ");
+  const facts = [
+    ["From", source, f.artist],
+    ["Shows", f.characters],
+    ["Model", f.qp != null ? `${f.qp.toFixed(2)}` : "no score", f.edge ? (f.qp != null ? "unsure" : "medium detail") : "random pick"],
+    ["Face", m ? `${m[0]} px` : "", m && m[3] != null ? `sharpness ${Math.round(m[3])}` : ""],
+    ["You", f.rating ? (f.rating === "good" ? "kept this" : "skipped this") : ""],
+  ];
+  $("facts").replaceChildren(...facts.filter(([, v]) => v).flatMap(([label, value, sub]) => {
+    const dd = Object.assign(document.createElement("dd"), { textContent: value });
+    if (sub) dd.append(" ", Object.assign(document.createElement("span"), { className: "sub", textContent: `· ${sub}` }));
+    return [Object.assign(document.createElement("dt"), { textContent: label }), dd];
+  }));
   $("back").disabled = i === 0;
 }
 
@@ -135,16 +136,22 @@ function place() {
   if (b && b.length === 4) {
     Object.assign($("box").style, { left: `${b[0]}px`, top: `${b[1]}px`, width: `${b[2] - b[0]}px`, height: `${b[3] - b[1]}px` });
     if (!wholeImage) {
-      const bw = (b[2] - b[0]) * 2.4, bh = (b[3] - b[1]) * 2.4;
-      s = Math.max(fit, Math.min(W / bw, H / bh, 4));
+      // Frame the face with its surroundings, and never blow it up past 2x: an upscaled face
+      // looks blurrier than it is.
+      const bw = (b[2] - b[0]) * 3, bh = (b[3] - b[1]) * 3;
+      s = Math.max(fit, Math.min(W / bw, H / bh, 2));
       cx = (b[0] + b[2]) / 2; cy = (b[1] + b[3]) / 2;
     }
   }
-  $("box").style.borderWidth = `${2 / s}px`;
+  $("box").style.borderWidth = `${1.5 / s}px`;
   // Centre on the face, but don't leave empty space at the edges when the image can fill the view.
   const clampAxis = (view, size, c) => size * s <= view ? (view - size * s) / 2 : Math.min(0, Math.max(view - size * s, view / 2 - c * s));
   $("canvas").style.transform = `translate(${clampAxis(W, w, cx)}px, ${clampAxis(H, h, cy)}px) scale(${s})`;
-  $("zoom").firstChild.textContent = wholeImage ? "Face " : "Whole image ";
+  $("zoom").textContent = wholeImage ? "Face" : "Whole image";
+}
+
+function showTally() {
+  $("tally").textContent = `${tally.good} kept · ${tally.poor} skipped`;
 }
 
 async function rate(rating) {
@@ -154,6 +161,7 @@ async function rate(rating) {
   if (was) tally[was]--;
   f.rating = rating;
   tally[rating]++;
+  showTally();
   const button = $(rating === "good" ? "keep" : "skip");
   button.classList.remove("flash"); void button.offsetWidth; button.classList.add("flash");
   $("message").textContent = "";
@@ -164,6 +172,7 @@ async function rate(rating) {
     tally[rating]--;
     f.rating = was;
     if (was) tally[was]++;
+    showTally();
     $("message").textContent = `Could not save that rating: ${err.message}`;
     $("message").classList.add("error");
   }
@@ -204,4 +213,5 @@ addEventListener("keydown", e => {
   act();
 });
 
+showTally();
 fill().then(advance);
