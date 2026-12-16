@@ -35,6 +35,7 @@ Run all commands from the repo root (`C:\Users\ceejc\head-angle-ref`).
 | Angle labels, corrections, hidden faces | Deploy only (`api/refs.json` / `feedback.json`) |
 | Face boxes or new references | Their face crops are remade and uploaded |
 | New or changed images in `C:\twitter-likes\web` (rerun `export_web.py`) | Those images are uploaded |
+| New pose results (`data/final.csv`) or a retrained quality filter | The next model number (`pose model v2`, `quality filter v3`) is added to `model-versions.json` and shown under the logo. Commit that file after the deploy |
 
 ## Things to know
 

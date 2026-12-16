@@ -1,0 +1,25 @@
+{
+  "pose model": [
+    {
+      "version": 1,
+      "published": "2026-12-12",
+      "final_csv_sha256": "2b4592c6e4b64600dc929cc1fd571b882c537f96178e2e3f1407603f5f1bf1a0",
+      "note": "pose_net.pt of 2026-12-12: the results the site launched with (same as the 2026-12-12 portable export)"
+    }
+  ],
+  "quality filter": [
+    {
+      "version": 1,
+      "published": "2026-12-12",
+      "note": "the launch filter: trained before the 2026-12-13 retrain; its label count was not recorded"
+    },
+    {
+      "version": 2,
+      "published": "2026-12-13",
+      "trained": "2026-12-13",
+      "labels": 910,
+      "cutoff": 0.8,
+      "min_head_px": 200
+    }
+  ]
+}
