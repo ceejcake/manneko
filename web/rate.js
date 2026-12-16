@@ -202,7 +202,7 @@ $("unsure").onclick = () => advance();
 $("back").onclick = () => { if (at > 0) show(at - 1); };
 $("zoom").onclick = () => { wholeImage = !wholeImage; place(); };
 $("retrain").onclick = retrain;
-addEventListener("resize", place);
+new ResizeObserver(() => place()).observe($("stage"));   // any change of the image area, not only window resizes
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key !== "ArrowDown") return;
   const act = { ArrowRight: () => rate("good"), ArrowLeft: () => rate("poor"), ArrowDown: advance, " ": advance,
