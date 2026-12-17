@@ -1,0 +1,206 @@
+"""Make the phone training queue for hyoseong.dev/manneko/train and upload it to R2.
+
+The local Keep / skip page (manneko.rater) and pose review (manneko.app) need this PC. The phone
+page works from a queue picked here instead, ahead of time:
+
+  * Keep / skip: faces picked the way manneko.rater picks them (scored nearest the site's cutoff,
+    taking turns between the sources, any face every 5th turn), from every library. The model
+    can't retrain while you rate on the phone, so the whole queue comes from today's scores.
+  * Angles: each pose library's "clear" review queue (low pose confidence, enough detail), the
+    same faces the pose checker's Review mode asks about.
+
+Every face gets a crop (and Keep / skip faces a small whole image) under train/img/ in the R2
+bucket; train/pack.json lists them. The Worker serves both only to a signed-in page (TRAIN_KEY).
+Answers come back as train/inbox/*.json; train_import.py writes them into the label files.
+
+    .venv-gpu/Scripts/python.exe deploy/manneko/train_pack.py [--quality 1200] [--angles 400] [--dry-run]
+
+Making a new queue replaces train/pack.json. Answers already given stay in the inbox, and the
+page leaves out faces it has an answer for.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+OUT = ROOT / "dist" / "manneko-train"
+
+# This PC's libraries, as in the keep-skip-all launch entry: name, data folder, labels folder.
+# Pose review (angles) only where the library has pose results.
+LIBRARIES = [
+    ("hq", r"C:\Users\ceejc\manneko\data_hq", r"C:\Users\ceejc\manneko\labels_hq"),
+    ("danbooru", r"C:\Users\ceejc\manneko-hq\data", r"C:\Users\ceejc\manneko\labels"),
+    ("twitter", r"C:\Users\ceejc\manneko\data_twitter", r"C:\Users\ceejc\manneko\labels_twitter"),
+]
+ANGLE_LIBRARIES = ("hq", "danbooru")
+
+CROP_MARGIN = 1.8    # crop side = this x the face box's long side, centred on the box
+CROP_MAX = 640       # px; smaller faces stay at their own size (the phone scales them up)
+WHOLE_MAX = 960      # px, long side of the whole image shown on "Whole image"
+QUALITY = 80         # WebP
+
+
+def libraries(specs=LIBRARIES):
+    from manneko import rater
+    return [rater.Library(name, Path(data), Path(labels)) for name, data, labels in specs]
+
+
+def open_image(lib, ref) -> Image.Image:
+    path = lib.refs._image_path(ref["id"], ref.get("file") or "")
+    if path is None:
+        raise FileNotFoundError(f"{lib.name}: image {ref['id']} not found")
+    im = Image.open(path)
+    im.load()
+    return im.convert("RGB")
+
+
+def crop_face(im: Image.Image, bbox) -> tuple[Image.Image, list[float]]:
+    """A square crop around the face box (clamped to the image), at most CROP_MAX px, and the
+    box in the crop's pixels."""
+    x0, y0, x1, y1 = bbox
+    side = max(x1 - x0, y1 - y0) * CROP_MARGIN
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    left, top = max(0, round(cx - side / 2)), max(0, round(cy - side / 2))
+    right, bottom = min(im.width, round(cx + side / 2)), min(im.height, round(cy + side / 2))
+    crop = im.crop((left, top, right, bottom))
+    s = min(1.0, CROP_MAX / max(crop.size))
+    if s < 1:
+        crop = crop.resize((round(crop.width * s), round(crop.height * s)), Image.LANCZOS)
+    box = [round((x0 - left) * s, 1), round((y0 - top) * s, 1), round((x1 - left) * s, 1), round((y1 - top) * s, 1)]
+    return crop, box
+
+
+def webp(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "WEBP", quality=QUALITY, method=4)
+    return buf.getvalue()
+
+
+def pick_quality(libs, n: int) -> list[dict]:
+    from manneko import rater
+    r = rater.Rater(libs, seed=int(time.time()))
+    items = []
+    while len(items) < n:
+        got = r.next(min(20, n - len(items)))["items"]
+        if not got:
+            break
+        items += got
+    return [{"t": "q", "key": it["key"], "lib": it["lib"], "id": it["id"], "qp": it["qp"],
+             "origin": it["origin"], "url": it["url"], "artist": it["artist"],
+             "characters": it["characters"], "edge": it["edge"]} for it in items]
+
+
+def pick_angles(libs, n: int) -> list[dict]:
+    from manneko import app
+    pose_libs = [lib for lib in libs if lib.name in ANGLE_LIBRARIES]
+    per = -(-n // max(1, len(pose_libs)))
+    out = []
+    for lib in pose_libs:
+        queue = app.LabelQueue(lib.data, lib.labels, True)
+        queue.library = lib.refs
+        for it in queue.next("clear", per)["items"]:
+            ref = lib.refs._by_key.get(it["key"])
+            if not ref:
+                continue
+            out.append({"t": "a", "key": f"{lib.name}:{it['key']}", "lib": lib.name, "id": it["id"],
+                        "pose": {k: round(float(ref[k]), 1) for k in ("yaw", "pitch", "roll")},
+                        "reasons": it["reasons"][1:4], "origin": ref.get("origin") or "danbooru",
+                        "url": lib.link(ref), "artist": ref.get("artist") or "",
+                        "characters": ref.get("characters") or ""})
+    # Alternate the libraries so a short session sees both.
+    by_lib = {name: [i for i in out if i["lib"] == name] for name in ANGLE_LIBRARIES}
+    mixed = [i for group in zip(*by_lib.values()) for i in group]
+    longest = max(by_lib.values(), key=len, default=[])
+    return (mixed + longest[len(mixed) // max(1, len(by_lib)):])[:n]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quality", type=int, default=1200, help="Keep / skip faces to queue")
+    ap.add_argument("--angles", type=int, default=400, help="faces to queue for angle review")
+    ap.add_argument("--dry-run", action="store_true", help="make the files; upload nothing")
+    args = ap.parse_args()
+    sys.stdout.reconfigure(errors="replace")
+
+    libs = libraries()
+    by_name = {lib.name: lib for lib in libs}
+    t = time.time()
+    quality = pick_quality(libs, args.quality)
+    angles = pick_angles(libs, args.angles)
+    print(f"Picked {len(quality)} Keep / skip faces and {len(angles)} angle faces ({time.time() - t:.0f} s)", flush=True)
+
+    img_dir = OUT / "img"
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    def make(item):
+        lib = by_name[item["lib"]]
+        local = item["key"].split(":", 1)[1]
+        ref = lib.refs._by_key.get(local)
+        if not ref or len(ref.get("bbox") or ()) != 4:
+            return None
+        im = open_image(lib, ref)
+        crop, box = crop_face(im, ref["bbox"])
+        name = f"{item['lib']}_{local}.webp"
+        (img_dir / name).write_bytes(webp(crop))
+        item.update(crop=name, box=box, size=[crop.width, crop.height])
+        # What train_import.py checks the answer against: the face may have moved since.
+        item["bbox"] = [round(float(v), 1) for v in ref["bbox"]]
+        if item["t"] == "q":
+            whole = f"{item['lib']}_{ref['id']}_w.webp"
+            s = min(1.0, WHOLE_MAX / max(im.size))
+            if not (img_dir / whole).exists():
+                small = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS) if s < 1 else im
+                (img_dir / whole).write_bytes(webp(small))
+            item.update(whole=whole, wbox=[round(v * s, 1) for v in ref["bbox"]],
+                        wsize=[round(im.width * s), round(im.height * s)])
+        return item
+
+    with ThreadPoolExecutor(8) as ex:
+        made = list(ex.map(make, quality + angles))
+    items = [i for i in made if i]
+    print(f"Images for {len(items)} faces in {img_dir} ({len(made) - len(items)} left out: face gone)", flush=True)
+
+    pack = {"made": time.strftime("%Y-%m-%d %H:%M"), "made_ns": time.time_ns(),
+            "items": [i for i in items if i["t"] == "q"], "angles": [i for i in items if i["t"] == "a"]}
+    (OUT / "pack.json").write_text(json.dumps(pack, separators=(",", ":")), encoding="utf8")
+    # Every queue made is kept: train_import.py looks faces up in all of them.
+    (OUT / "packs").mkdir(exist_ok=True)
+    (OUT / "packs" / f"{pack['made_ns']}.json").write_text(json.dumps(pack, separators=(",", ":")), encoding="utf8")
+    names = sorted({i["crop"] for i in items} | {i["whole"] for i in items if i.get("whole")})
+    size = sum((img_dir / n).stat().st_size for n in names) / 2**20
+    print(f"{len(names)} images, {size:.0f} MB; queue in {OUT / 'pack.json'}", flush=True)
+    if args.dry_run:
+        return
+
+    import upload_r2
+    env = upload_r2.load_env()
+    done_path = OUT / "uploaded.txt"
+    done = set(done_path.read_text(encoding="utf8").split()) if done_path.exists() else set()
+    todo = [n for n in names if n not in done]
+    lock = __import__("threading").Lock()
+
+    def send(name):
+        upload_r2.put(env, f"train/img/{name}", (img_dir / name).read_bytes(), "image/webp")
+        with lock, done_path.open("a", encoding="utf8") as fh:
+            fh.write(name + "\n")
+
+    with ThreadPoolExecutor(8) as ex:
+        for i, _ in enumerate(ex.map(send, todo), 1):
+            if i % 200 == 0:
+                print(f"  uploaded {i}/{len(todo)}", flush=True)
+    upload_r2.put(env, "train/pack.json", (OUT / "pack.json").read_bytes(), "application/json")
+    print(f"Uploaded {len(todo)} new images and train/pack.json", flush=True)
+
+
+if __name__ == "__main__":
+    main()

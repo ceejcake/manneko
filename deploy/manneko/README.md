@@ -55,3 +55,22 @@ Run all commands from the repo root (`C:\Users\ceejc\head-angle-ref`).
   unreachable from the page; delete them in the R2 dashboard if one must be gone.
 - **Credentials:** `r2.env` (gitignored) holds the R2 token. `npx wrangler login` stores
   wrangler's sign-in under `%USERPROFILE%\.wrangler`.
+
+## Training from a phone (hyoseong.dev/manneko/train)
+
+Keep / skip and angle review without this PC: the page works from a queue picked here ahead of
+time, and keeps the answers in R2 until they are imported. Run from the repo root, like the deploy:
+
+1. `.venv-gpu\Scripts\python.exe deploy\manneko\train_pack.py` picks the faces (1,200 Keep / skip,
+   the way the keep-skip-all page picks them; 400 angle reviews from the pose checker's Review
+   queue), uploads their crops to `train/img/` and the queue to `train/pack.json`. Rerun it for a
+   fresh queue once the model has been retrained; answers already given are kept and skipped.
+2. Rate on the phone. Answers wait on the phone while it is offline and are sent when it can.
+3. Back at the PC: `.venv-gpu\Scripts\python.exe deploy\manneko\train_import.py` (`--dry-run`
+   first if you like) writes them into each library's `quality.jsonl`, `labels.jsonl` and
+   `skipped.jsonl`. Then retrain the quality model.
+
+The page itself is public, but its queue, images and answers need the training key: the Worker
+secret `TRAIN_KEY` (`npx wrangler secret put TRAIN_KEY` in this folder; a copy is in `train.env`,
+gitignored). The phone sends it once and gets a 90-day cookie. Changing the secret signs every
+phone out.

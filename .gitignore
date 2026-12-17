@@ -42,6 +42,7 @@ labels/*.before-merge-*
 dist/
 # R2 credentials for deploy/manneko/upload_r2.py: never commit
 deploy/manneko/r2.env
+deploy/manneko/train.env
 # Filtered Twitter likes and their poses (pose-net quality A/B, 2026-12-12): not ours to publish
 data/images_twitter/
 data/pose_twitter/

@@ -209,9 +209,45 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) 
                             f'<p class="build-info" id="build-info">{lines}</p>', "browse.html")
     (SITE / "index.html").write_text(page, encoding="utf8")
 
+    build_train()
+
     for p in SITE.rglob("*"):  # nothing local may leak into public files
         if p.suffix in (".js", ".json", ".html", ".css") and re.search(r"[A-Z]:\\\\|C:/Users", p.read_text(encoding="utf8")):
             sys.exit(f"{p} contains a local path")
+
+
+def build_train() -> None:
+    """site/train/: the phone training page (web/train.html + train.js and head.js, bundled). It holds
+    no data: worker.js serves its queue, images and answers from R2 to a signed-in page only."""
+    web, work = ROOT / "web", OUT / "train-src"
+    if work.exists():
+        shutil.rmtree(work)
+    (work / THREE).parent.mkdir(parents=True)
+    (SITE / "train").mkdir()
+    shutil.copy(web / "train.js", work / "train.js")
+    head = (web / "head.js").read_text(encoding="utf8")
+    # The bundle is site/train/app.js; the head model stays in site/models.
+    head = replace_once(head, '"./models/anime_head.bin"', f'"../{versioned("models/anime_head.bin")}"', "head.js")
+    (work / "head.js").write_text(head, encoding="utf8")
+    shutil.copy(web / THREE, work / THREE)
+    npx = shutil.which("npx")
+    if not npx:
+        sys.exit("npx not found: install Node.js (the deploy needs it for wrangler as well)")
+    cmd = [npx, "--yes", ESBUILD, "train.js", "--bundle", "--minify", "--format=esm", "--target=es2022",
+           f"--alias:three=./{THREE}", f"--outfile={SITE / 'train' / 'app.js'}", "--log-level=warning"]
+    if subprocess.run(cmd, cwd=work).returncode:
+        sys.exit("esbuild could not bundle the training page")
+    shutil.rmtree(work)
+
+    page = (web / "train.html").read_text(encoding="utf8")
+    for font in ("libre-franklin-latin.woff2", "archivo-narrow-latin.woff2"):
+        page = replace_once(page, f'"fonts/{font}"', f'"../{versioned("fonts/" + font)}"', "train.html")
+    page, n = re.subn(r'  <script type="importmap">.*?</script>\n', "", page, flags=re.S)
+    if n != 1:
+        sys.exit("the import map in web/train.html no longer matches")
+    app_js = versioned("train/app.js").removeprefix("train/")
+    page = replace_once(page, '<script type="module" src="train.js">', f'<script type="module" src="{app_js}">', "train.html")
+    (SITE / "train" / "index.html").write_text(page, encoding="utf8")
 
 
 def main() -> None:

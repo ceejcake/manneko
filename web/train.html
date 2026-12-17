@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#EDEDEA">
+  <title>Train · Manneko</title>
+  <link rel="icon" href="data:,">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem("refBrowserTheme") === "dark" ? "dark" : "light"; }
+    catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <style>
+    @font-face { font-family: "Libre Franklin"; font-weight: 100 900; font-display: swap; src: url("fonts/libre-franklin-latin.woff2") format("woff2"); }
+    @font-face { font-family: "Archivo Narrow"; font-weight: 400 700; font-display: swap; src: url("fonts/archivo-narrow-latin.woff2") format("woff2"); }
+    :root {
+      --paper: #EDEDEA; --paper-hi: #F8F8F6; --ink: #1B1B1B; --ink-2: #53514C; --ink-3: #8A8780;
+      --spot: #CF3A1F; --tint: #F3D8CE; --stage: #CBCBC6; color-scheme: light;
+    }
+    [data-theme="dark"] {
+      --paper: #151413; --paper-hi: #1E1C1A; --ink: #ECE9E1; --ink-2: #B3AEA4; --ink-3: #6A665F;
+      --spot: #FF6A4A; --tint: #2C1914; --stage: #0E0D0C; color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; min-height: 100%; }
+    body { background: var(--paper); color: var(--ink); font: 15px/1.45 "Libre Franklin", system-ui, sans-serif;
+           -webkit-tap-highlight-color: transparent; }
+    #app { max-width: 560px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column;
+           padding-bottom: env(safe-area-inset-bottom); }
+    .label, h1 { font: 600 12.5px/1.2 "Archivo Narrow", sans-serif; letter-spacing: .08em; text-transform: uppercase; margin: 0; color: var(--ink-2); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+             padding: calc(.6rem + env(safe-area-inset-top)) .9rem .6rem; border-bottom: 1.5px solid var(--ink); }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1.5px solid var(--ink); }
+    .tabs button { border: 0; padding: .45rem .7rem; font-size: 14px; min-height: 40px; }
+    .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+    #sync { font-size: 12.5px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; line-height: 1.25; }
+    #sync.waiting { color: var(--spot); }
+    button, .link { font: inherit; color: var(--ink); background: var(--paper-hi); border: 1.5px solid var(--ink);
+                    padding: .5rem .6rem; cursor: pointer; text-decoration: none; text-align: center;
+                    touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+    button:disabled { opacity: .45; cursor: default; }
+    button:focus-visible, .link:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; }
+    .stage { position: relative; background: var(--stage); aspect-ratio: 1; width: 100%; max-height: 58dvh;
+             overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .stage img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; pointer-events: none; }
+    .stage .box { position: absolute; border: 1.5px solid var(--spot); opacity: .85; pointer-events: none; }
+    .stage .note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: var(--ink-2);
+                   padding: 2rem; text-align: center; }
+    .stage .badge { position: absolute; left: .5rem; top: .5rem; background: var(--paper-hi); color: var(--ink);
+                    font: 600 12px/1 "Archivo Narrow", sans-serif; letter-spacing: .06em; text-transform: uppercase;
+                    padding: .3rem .4rem; border: 1px solid var(--ink-3); pointer-events: none; }
+    .stage .verdict { position: absolute; top: 45%; padding: .4rem .7rem; font: 700 20px/1 "Archivo Narrow", sans-serif;
+                      letter-spacing: .08em; text-transform: uppercase; background: var(--paper-hi); border: 2px solid var(--ink);
+                      opacity: 0; pointer-events: none; }
+    #q-keep-mark { right: 1rem; color: var(--ink); }
+    #q-skip-mark { left: 1rem; color: var(--spot); border-color: var(--spot); }
+    #head { position: absolute; pointer-events: none; opacity: .6; }
+    .panel { padding: .8rem .9rem 1rem; display: flex; flex-direction: column; gap: .7rem; flex: 1; }
+    .question { font-size: 17px; line-height: 1.3; font-weight: 600; margin: 0; }
+    .row { display: grid; gap: .5rem; }
+    .row.three { grid-template-columns: 1fr 1fr 1fr; }
+    .big button { min-height: 58px; font-size: 17px; font-weight: 600; }
+    #q-keep, #a-save { background: var(--ink); color: var(--paper); }
+    .small button, .small .link { min-height: 44px; font-size: 14px; border-color: var(--ink-3); display: grid; place-items: center; }
+    .meta { margin: 0; color: var(--ink-2); font-size: 13.5px; overflow-wrap: anywhere; }
+    .tally { color: var(--ink-2); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .sliders { display: grid; gap: .35rem; }
+    .slider { display: grid; grid-template-columns: 3.2rem 1fr 3.4rem; align-items: center; gap: .5rem; }
+    .slider span { font: 600 12.5px/1 "Archivo Narrow", sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+    .slider output { text-align: right; font-variant-numeric: tabular-nums; font-size: 14px; }
+    .slider .was { color: var(--ink-3); font-size: 12px; display: block; }
+    input[type="range"] { width: 100%; height: 32px; accent-color: var(--spot); margin: 0; }
+    .hint { margin: 0; color: var(--ink-2); font-size: 13px; }
+    #login { padding: 2rem 1.2rem; display: flex; flex-direction: column; gap: .8rem; }
+    #login input { font: inherit; padding: .7rem; border: 1.5px solid var(--ink); background: var(--paper-hi); color: var(--ink); width: 100%; font-size: 16px; }
+    .error { color: var(--spot); }
+    .flash { animation: flash .35s ease-out; }
+    @keyframes flash { from { background: var(--tint); } }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+ <div id="app">
+  <header>
+    <div class="tabs" role="group" aria-label="What to train">
+      <button type="button" id="tab-q" aria-pressed="true">Keep / skip</button>
+      <button type="button" id="tab-a" aria-pressed="false">Angles</button>
+    </div>
+    <div id="sync" role="status"></div>
+  </header>
+
+  <form id="login" hidden>
+    <h1>Manneko · Train</h1>
+    <p class="meta">Enter the training key once; this phone stays signed in for 90 days.</p>
+    <input id="key" type="password" autocomplete="current-password" placeholder="Training key" required>
+    <button type="submit">Sign in</button>
+    <p class="meta error" id="login-error" role="alert"></p>
+  </form>
+
+  <section id="quality" hidden>
+    <div class="stage" id="q-stage">
+      <img id="q-img" alt="">
+      <div class="box" id="q-box" hidden></div>
+      <span class="badge" id="q-badge"></span>
+      <span class="verdict" id="q-keep-mark">Keep</span>
+      <span class="verdict" id="q-skip-mark">Skip</span>
+      <p class="note" id="q-note">Loading…</p>
+    </div>
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;gap:1rem;align-items:baseline">
+        <p class="question">Keep as a reference? Is the face clear and well shown?</p>
+      </div>
+      <div class="row three big">
+        <button type="button" id="q-skip">Skip</button>
+        <button type="button" id="q-unsure">Not sure</button>
+        <button type="button" id="q-keep">Keep</button>
+      </div>
+      <div class="row three small">
+        <button type="button" id="q-back">Back</button>
+        <button type="button" id="q-zoom">Whole image</button>
+        <a class="link" id="q-source" target="_blank" rel="noopener noreferrer">Source</a>
+      </div>
+      <p class="hint">Swipe right to keep, left to skip.</p>
+      <p class="meta" id="q-meta"></p>
+      <p class="tally" id="q-tally"></p>
+    </div>
+  </section>
+
+  <section id="angles" hidden>
+    <div class="stage" id="a-stage">
+      <img id="a-img" alt="">
+      <div id="head"></div>
+      <span class="badge" id="a-badge"></span>
+      <p class="note" id="a-note">Loading…</p>
+    </div>
+    <div class="panel">
+      <p class="question">Turn the head until it faces the way the drawn face does.</p>
+      <p class="hint">Drag to turn · twist two fingers to tilt · tap to see the face alone.</p>
+      <div class="sliders">
+        <label class="slider"><span>Yaw</span><input type="range" id="s-yaw" min="-180" max="180" step="0.5"><output id="o-yaw"></output></label>
+        <label class="slider"><span>Pitch</span><input type="range" id="s-pitch" min="-90" max="90" step="0.5"><output id="o-pitch"></output></label>
+        <label class="slider"><span>Roll</span><input type="range" id="s-roll" min="-180" max="180" step="0.5"><output id="o-roll"></output></label>
+      </div>
+      <div class="row three big">
+        <button type="button" id="a-skip">Skip</button>
+        <button type="button" id="a-reset">Reset</button>
+        <button type="button" id="a-save">Save</button>
+      </div>
+      <div class="row three small">
+        <button type="button" id="a-back">Back</button>
+        <button type="button" id="a-toggle">Hide head</button>
+        <a class="link" id="a-source" target="_blank" rel="noopener noreferrer">Source</a>
+      </div>
+      <p class="meta" id="a-meta"></p>
+      <p class="tally" id="a-tally"></p>
+    </div>
+  </section>
+ </div>
+  <script type="module" src="train.js"></script>
+</body>
+</html>
