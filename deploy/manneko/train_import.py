@@ -168,8 +168,8 @@ def main() -> None:
         out.setdefault(lib.labels / "labels.jsonl", []).append({
             "sha1": sha1, "filename": path.name, "image": f"images/{sha1}{ext}", "face": source["face"],
             "bbox": ref["bbox"], "predicted": item.get("pose"), "template_id": None,
-            "estimator": "library (phone review)", "label": {k: float(label[k]) for k in AXES},
-            "human_confidence": None, "note": "phone", "saved_ns": ns, "source": source})
+            "estimator": f"{item.get('estimator') or 'v2'} library (phone review)", "label": {k: float(label[k]) for k in AXES},
+            "human_confidence": a.get("confidence") if a.get("confidence") in range(1, 11) else None, "note": "phone", "saved_ns": ns, "source": source})
         counts["angle"] += 1
 
     print(f"Keep {counts['good']}, skip {counts['poor']}; angles {counts['angle']}, angle skips {counts['skip']}; "

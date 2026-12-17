@@ -11,6 +11,21 @@
         ],
         "createdAt": "2026-12-14T04:35:45.405Z",
         "reason": "Claude: #viewer-img is the lightbox image; browse.js sets its src when a face is opened"
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "web/train.html"
+        ],
+        "createdAt": "2026-12-17T00:36:21.684Z",
+        "reason": "Claude: img src is set by train.js once the queue loads, same pattern as web/rate.html"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "franklin\",system-ui,sans-serif",
+        "createdAt": "2026-12-17T00:36:21.867Z",
+        "reason": "Claude: Libre Franklin is the body face already used by web/rate.html and browse.css"
       }
     ]
   }

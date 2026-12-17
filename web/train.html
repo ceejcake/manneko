@@ -73,6 +73,12 @@
     .slider .was { color: var(--ink-3); font-size: 12px; display: block; }
     input[type="range"] { width: 100%; height: 32px; accent-color: var(--spot); margin: 0; }
     .hint { margin: 0; color: var(--ink-2); font-size: 13px; }
+    .confidence { display: grid; gap: .3rem; }
+    .confidence .label span { text-transform: none; letter-spacing: 0; font: 13px "Libre Franklin", system-ui, sans-serif; color: var(--ink-2); }
+    .scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+    .scale button { padding: 0; min-height: 40px; font-size: 14px; font-variant-numeric: tabular-nums; border-color: var(--ink-3); }
+    .scale button[aria-pressed="true"] { background: var(--spot); border-color: var(--spot); color: var(--paper-hi); font-weight: 600; }
+    .ends { margin: 0; display: flex; justify-content: space-between; color: var(--ink-3); font-size: 12px; }
     #login { padding: 2rem 1.2rem; display: flex; flex-direction: column; gap: .8rem; }
     #login input { font: inherit; padding: .7rem; border: 1.5px solid var(--ink); background: var(--paper-hi); color: var(--ink); width: 100%; font-size: 16px; }
     .error { color: var(--spot); }
@@ -138,17 +144,26 @@
       <p class="note" id="a-note">Loading…</p>
     </div>
     <div class="panel">
-      <p class="question">Turn the head until it faces the way the drawn face does.</p>
-      <p class="hint">Drag to turn · twist two fingers to tilt · tap to see the face alone.</p>
-      <div class="sliders">
-        <label class="slider"><span>Yaw</span><input type="range" id="s-yaw" min="-180" max="180" step="0.5"><output id="o-yaw"></output></label>
-        <label class="slider"><span>Pitch</span><input type="range" id="s-pitch" min="-90" max="90" step="0.5"><output id="o-pitch"></output></label>
-        <label class="slider"><span>Roll</span><input type="range" id="s-roll" min="-180" max="180" step="0.5"><output id="o-roll"></output></label>
+      <div class="row three small" role="group" aria-label="Quarter turns">
+        <button type="button" id="turn-ccw">↺ 90°</button>
+        <button type="button" id="turn-180">180°</button>
+        <button type="button" id="turn-cw">↻ 90°</button>
+      </div>
+      <div class="confidence">
+        <p class="label">My confidence <span id="conf-value">· optional</span></p>
+        <div class="scale" id="conf-scale" role="group" aria-label="My angle confidence from 1 to 10"></div>
+        <p class="ends"><span>1 · guess</span><span>10 · certain</span></p>
       </div>
       <div class="row three big">
         <button type="button" id="a-skip">Skip</button>
         <button type="button" id="a-reset">Reset</button>
         <button type="button" id="a-save">Save</button>
+      </div>
+      <p class="hint">Turn the head to face the way the drawing does: drag to turn, twist two fingers to tilt, tap to see the face alone.</p>
+      <div class="sliders">
+        <label class="slider"><span>Yaw</span><input type="range" id="s-yaw" min="-180" max="180" step="0.5"><output id="o-yaw"></output></label>
+        <label class="slider"><span>Pitch</span><input type="range" id="s-pitch" min="-90" max="90" step="0.5"><output id="o-pitch"></output></label>
+        <label class="slider"><span>Roll</span><input type="range" id="s-roll" min="-180" max="180" step="0.5"><output id="o-roll"></output></label>
       </div>
       <div class="row three small">
         <button type="button" id="a-back">Back</button>

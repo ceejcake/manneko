@@ -13,7 +13,7 @@ Every face gets a crop (and Keep / skip faces a small whole image) under train/i
 bucket; train/pack.json lists them. The Worker serves both only to a signed-in page (TRAIN_KEY).
 Answers come back as train/inbox/*.json; train_import.py writes them into the label files.
 
-    .venv-gpu/Scripts/python.exe deploy/manneko/train_pack.py [--quality 1200] [--angles 400] [--dry-run]
+    .venv-gpu/Scripts/python.exe deploy/manneko/train_pack.py [--quality 1200] [--angles 400] [--angles-only] [--dry-run]
 
 Making a new queue replaces train/pack.json. Answers already given stay in the inbox, and the
 page leaves out faces it has an answer for.
@@ -21,6 +21,7 @@ page leaves out faces it has an answer for.
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
 import sys
@@ -117,6 +118,7 @@ def pick_angles(libs, n: int) -> list[dict]:
                         "reasons": it["reasons"][1:4], "origin": ref.get("origin") or "danbooru",
                         "url": lib.link(ref), "artist": ref.get("artist") or "",
                         "characters": ref.get("characters") or ""})
+    v4_poses(libs, out)
     # Alternate the libraries so a short session sees both.
     by_lib = {name: [i for i in out if i["lib"] == name] for name in ANGLE_LIBRARIES}
     mixed = [i for group in zip(*by_lib.values()) for i in group]
@@ -124,18 +126,80 @@ def pick_angles(libs, n: int) -> list[dict]:
     return (mixed + longest[len(mixed) // max(1, len(by_lib)):])[:n]
 
 
+def v4_poses(libs, items: list[dict]) -> None:
+    """Start each angle face from the v4 network (models/pose_net/v4_step3000.pt, the pose-net-v4
+    release) instead of the library's v2 angles. v2 reads turned heads as upright: on the
+    low-confidence faces the solver and network often disagree by ~180 deg, and v2 sides with the
+    network. v4 looks at hard crops at three more quarter turns and keeps a view only when another
+    one agrees (manneko.pose.pose_v4), then fuses with the solver the same way pose_v4.py does.
+    Without the checkpoint the v2 angles stay, with a warning."""
+    from manneko.pose import pose_fusion as pf, pose_v4
+    from manneko.pose import pose_net as pn
+    if not (ROOT / "models" / "pose_net" / f"{pose_v4.CHECKPOINT}.pt").exists():
+        print(f"WARNING: models/pose_net/{pose_v4.CHECKPOINT}.pt missing: angle faces keep the v2 angles, "
+              "which read many turned heads as upright (gh release download pose-net-v4).", flush=True)
+        return
+    import numpy as np
+    import torch
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    model = pn.load_model(pose_v4.CHECKPOINT, device)
+    by_name = {lib.name: lib for lib in libs}
+    changed = 0
+    for name in {i["lib"] for i in items}:
+        lib = by_name[name]
+        mine = [i for i in items if i["lib"] == name]
+        with open(lib.data / "pose_fitted" / "results.csv", encoding="utf8") as fh:
+            solver = {}
+            for r in csv.DictReader(fh):
+                solver[(Path(r["image"].replace("\\", "/")).name, int(r["face"]), r["bbox"])] = r
+        index = np.load(lib.data / "crops" / "real_index.npz")
+        crops = np.load(lib.data / "crops" / "real.npy", mmap_mode="r")
+        at = {(Path(str(im)).name, int(f), str(b)): k for k, (im, f, b, ok)
+              in enumerate(zip(index["image"], index["face"], index["bbox"], index["ok"])) if ok}
+        rows, picks, keep = [], [], []
+        for item in mine:
+            ref = lib.refs._by_key[item["key"].split(":", 1)[1]]
+            face = int(item["key"].rsplit("_", 1)[1])
+            hits = [(k, r) for k, r in solver.items() if k[0] == Path(ref["file"]).name and k[1] == face]
+            hit = next(((k, r) for k, r in hits if k in at), None)
+            if hit is None:
+                continue
+            rows.append(hit[1]); picks.append(at[hit[0]]); keep.append(item)
+        if not keep:
+            continue
+        order = np.argsort(picks)   # read the memory-mapped crops in file order
+        batch = np.asarray(crops[np.asarray(picks)[order]])[np.argsort(order)]
+        angles, gaps, turns, support = pose_v4.predict(model, batch, device, rows)
+        for item, row, net, gap, turn, sup in zip(keep, rows, angles, gaps, turns, support):
+            f = pf.fuse_v4(row, tuple(float(v) for v in net), float(gap), float(row["det_score"] or 0), int(turn), sup)
+            old = item["pose"]
+            item["pose"] = {k: round(float(f[k]), 1) for k in ("yaw", "pitch", "roll")}
+            item["v2"] = old
+            item["estimator"] = "v4"
+            item["reasons"] = [r for r in f["reasons"] if r][:3] or item["reasons"]
+            changed += pf.gap_deg((old["yaw"], old["pitch"], old["roll"]),
+                                  (item["pose"]["yaw"], item["pose"]["pitch"], item["pose"]["roll"])) > 45
+        print(f"v4 angles for {len(keep)} of {len(mine)} {name} faces", flush=True)
+    print(f"v4 turned {changed} faces by more than 45 deg from the v2 angles", flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quality", type=int, default=1200, help="Keep / skip faces to queue")
     ap.add_argument("--angles", type=int, default=400, help="faces to queue for angle review")
     ap.add_argument("--dry-run", action="store_true", help="make the files; upload nothing")
+    ap.add_argument("--angles-only", action="store_true",
+                    help="keep the current queue's Keep / skip faces as they are; pick the angle faces again")
     args = ap.parse_args()
     sys.stdout.reconfigure(errors="replace")
 
     libs = libraries()
     by_name = {lib.name: lib for lib in libs}
     t = time.time()
-    quality = pick_quality(libs, args.quality)
+    if args.angles_only:
+        quality = json.loads((OUT / "pack.json").read_text(encoding="utf8"))["items"]
+    else:
+        quality = pick_quality(libs, args.quality)
     angles = pick_angles(libs, args.angles)
     print(f"Picked {len(quality)} Keep / skip faces and {len(angles)} angle faces ({time.time() - t:.0f} s)", flush=True)
 
@@ -143,6 +207,8 @@ def main() -> None:
     img_dir.mkdir(parents=True, exist_ok=True)
 
     def make(item):
+        if args.angles_only and item["t"] == "q":
+            return item   # made with the queue it came from
         lib = by_name[item["lib"]]
         local = item["key"].split(":", 1)[1]
         ref = lib.refs._by_key.get(local)

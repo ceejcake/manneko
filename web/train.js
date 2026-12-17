@@ -138,6 +138,7 @@ function advance(tab) {
 function back(tab) {
   if (at[tab] <= 0) return;
   at[tab]--;
+  shownAngle = null;
   render(tab);
 }
 
@@ -278,6 +279,20 @@ const LIMITS = { yaw: 180, pitch: 90, roll: 180 };
 const HEAD_FILL = 1.6;                   // head view side = this x the face box's long side
 let pose = { yaw: 0, pitch: 0, roll: 0 };
 let headShown = true;
+let shownAngle = null;                   // the face the head and sliders were last set for
+let confidence = null;                   // 1..10, optional, like the pose checker's "My angle confidence"
+
+const scale = $("conf-scale");
+for (let n = 1; n <= 10; n++) {
+  const b = Object.assign(document.createElement("button"), { type: "button", textContent: n });
+  b.onclick = () => setConfidence(confidence === n ? null : n);   // tap again to clear
+  scale.append(b);
+}
+function setConfidence(n) {
+  confidence = n;
+  [...scale.children].forEach((b, i) => b.setAttribute("aria-pressed", i + 1 === n));
+  $("conf-value").textContent = n ? `· ${n}/10` : "· optional";
+}
 
 const headView = $("head");
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -315,7 +330,7 @@ for (const k of AXES) $(`s-${k}`).addEventListener("input", (e) => setPose({ ...
 function renderAngles() {
   const item = current("a");
   const note = $("a-note");
-  for (const id of ["a-skip", "a-reset", "a-save", "a-toggle"]) $(id).disabled = !item;
+  for (const id of ["a-skip", "a-reset", "a-save", "a-toggle", "turn-cw", "turn-ccw", "turn-180"]) $(id).disabled = !item;
   $("a-back").disabled = at.a <= 0;
   if (!item) {
     $("a-img").hidden = true; headView.hidden = true; $("a-badge").hidden = true;
@@ -336,8 +351,12 @@ function renderAngles() {
   Object.assign(headView.style, { left: `${cx - side / 2}px`, top: `${cy - side / 2}px`, width: `${side}px`, height: `${side}px` });
   renderer.setSize(Math.round(side), Math.round(side), true);
   headView.hidden = !headShown;
-  const prior = state.answered[item.key];
-  setPose(prior?.label || item.pose);
+  if (item !== shownAngle) {   // a new face: start from its estimate (or what you saved); a resize keeps your turn
+    shownAngle = item;
+    const prior = state.answered[item.key];
+    setPose(prior?.label || item.pose);
+    setConfidence(prior?.confidence ?? null);
+  }
   $("a-badge").hidden = false;
   $("a-badge").textContent = `${SOURCES[item.origin] || item.origin}` + (item.reasons?.length ? ` · ${item.reasons[0]}` : "");
   sourceLink($("a-source"), item);
@@ -351,7 +370,8 @@ $("a-save").onclick = () => {
   const item = current("a");
   if (!item) return;
   const changed = AXES.some((k) => Math.abs(pose[k] - item.pose[k]) >= 0.5);
-  answer({ t: "a", key: item.key, label: { ...pose }, predicted: item.pose, changed });
+  answer({ t: "a", key: item.key, label: { ...pose }, predicted: item.pose, changed,
+           ...(confidence ? { confidence } : {}) });
   advance("a");
 };
 $("a-skip").onclick = () => {
@@ -362,6 +382,10 @@ $("a-skip").onclick = () => {
 };
 $("a-reset").onclick = () => { const item = current("a"); if (item) setPose(item.pose); };
 $("a-back").onclick = () => back("a");
+// Quarter turns, for a head the model saw turned the wrong way round (roll + is clockwise on screen).
+$("turn-cw").onclick = () => setPose({ ...pose, roll: pose.roll + 90 });
+$("turn-ccw").onclick = () => setPose({ ...pose, roll: pose.roll - 90 });
+$("turn-180").onclick = () => setPose({ ...pose, roll: pose.roll + 180 });
 function toggleHead() { headShown = !headShown; headView.hidden = !headShown; $("a-toggle").textContent = headShown ? "Hide head" : "Show head"; }
 $("a-toggle").onclick = toggleHead;
 
