@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -68,13 +69,16 @@ def main() -> None:
         return
 
     def drop(key: str) -> str | None:
-        try:
-            r2(env, "DELETE", key)
-            return None
-        except Exception as e:   # noqa: BLE001  report and go on
-            return f"{key}: {e}"
+        for attempt in range(4):   # R2 resets some connections under load: try again
+            try:
+                r2(env, "DELETE", key)
+                return None
+            except Exception as e:   # noqa: BLE001  report and go on
+                error = f"{key}: {e}"
+                time.sleep(2 ** attempt)
+        return error
 
-    with ThreadPoolExecutor(16) as ex:
+    with ThreadPoolExecutor(8) as ex:
         errors = [e for e in ex.map(drop, gone) if e]
     print(f"Deleted {len(gone) - len(errors):,} objects" + (f"; {len(errors)} failed, e.g. {errors[:2]}" if errors else ""))
     upload_r2_done = HERE.parents[1] / "dist" / "manneko" / "uploaded.txt"
