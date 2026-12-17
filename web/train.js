@@ -133,7 +133,8 @@ function progressNotes() {
   a.classList.toggle("stop", done);
   a.innerHTML = done
     ? `<b>Good place to stop:</b> enough for a pixiv + osu! retrain (${parts.join(" · ")}). Import and run hq round on the PC; more labels can wait for the next queue.`
-    : `Next pixiv + osu! retrain needs ${parts.join(" · ")} (training labels: ${have.train || 0}).`;
+    : `Next pixiv + osu! retrain${hq.rounds ? ` (round ${hq.rounds + 1})` : ""} at ${parts.join(" · ")}`
+      + ("train" in hq.needs ? "." : ` (training labels: ${have.train || 0}).`);
 }
 
 function tallies() {

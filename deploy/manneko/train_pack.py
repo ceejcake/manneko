@@ -135,7 +135,7 @@ def pick_angles(libs, n: int, n_random: int = 0) -> list[dict]:
     taken = {i["key"] for i in randoms}
     ordered = [i for name in ANGLE_LIBRARIES for i in clear.get(name, []) if i["key"] not in taken]
     out = randoms + ordered[:n]
-    v4_poses(libs, out)
+    v4_poses(libs, [i for i in out if i["lib"] in V4_LIBRARIES])
     for i in randoms:
         i["reasons"] = ["Random sample (test set)"]
     return out
@@ -201,6 +201,14 @@ def v4_poses(libs, items: list[dict]) -> None:
 # new Keep / skip ratings make a retrain worth it: the queue was picked from the model's scores
 # when it was made, and after ~10% more ratings (the model has ~1,000) its edge cases have moved.
 ROUND_NEEDS = {"random": 30, "heldout": 20}
+# After a round, the next one is worth running once the labels have grown this much (my call: the
+# first round's 82 training labels cut held-out error 48 -> 8 deg; the next gain needs a similar
+# step in training labels, and the test sets must grow with the new hard faces the new model
+# finds, or the gate keeps scoring on the old ones).
+NEXT_ROUND_MORE = {"train": 60, "heldout": 15, "random": 10}
+# Libraries whose faces start from v4 rather than their own (fused) angles. pixiv + osu! has its
+# own fine-tuned model since the 2026-12-16 round (held-out 8.1 deg vs v4 8.6, none off by 30).
+V4_LIBRARIES = ("danbooru",)
 QUALITY_RETRAIN_AFTER = 100
 
 
@@ -220,6 +228,11 @@ def round_progress(lib, items) -> dict:
         if key and r.get("sha1") in assigned:
             latest[key] = assigned[r["sha1"]]["split"]
     base = {kind: sum(v == kind for v in latest.values()) for kind in ("train", "heldout", "random")}
+    rounds = hq.load_split(lib.labels / "split.json").get("rounds") or []
+    needs = dict(ROUND_NEEDS)
+    if rounds:   # the minimum is met already: stop when the labels have grown enough since then
+        last = rounds[-1]["counts"]
+        needs = {k: max(ROUND_NEEDS.get(k, 0), last.get(k, 0) + more) for k, more in NEXT_ROUND_MORE.items()}
     for item in items:
         path = lib.refs._image_path(item["id"], item.get("file") or "")
         data = path.read_bytes() if path else None
@@ -235,7 +248,8 @@ def round_progress(lib, items) -> dict:
                     kind = "heldout" if want[0] == "heldout" else "train"
             assigned[sha] = {"hash": h, "split": kind or ("heldout" if int(sha[:8], 16) % 5 == 0 else "train")}
         item["split"] = assigned[sha]["split"]
-    return {"base": base, "labeled": sorted(f"{lib.name}:{k}" for k in latest), "needs": ROUND_NEEDS}
+    return {"base": base, "labeled": sorted(f"{lib.name}:{k}" for k in latest), "needs": needs,
+            "rounds": len(rounds)}
 
 
 def main() -> None:
