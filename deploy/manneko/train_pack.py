@@ -197,6 +197,47 @@ def v4_poses(libs, items: list[dict]) -> None:
     print(f"v4 turned {changed} faces by more than 45 deg from the v2 angles", flush=True)
 
 
+# What a pose round needs before it can promote a model (manneko.pipeline.hq.gate), and how many
+# new Keep / skip ratings make a retrain worth it: the queue was picked from the model's scores
+# when it was made, and after ~10% more ratings (the model has ~1,000) its edge cases have moved.
+ROUND_NEEDS = {"random": 30, "heldout": 20}
+QUALITY_RETRAIN_AFTER = 100
+
+
+def round_progress(lib, items) -> dict:
+    """Where hq round stands for this library, and which split each queued face's label would
+    land in. Mirrors hq.assign_splits: an image near a held-out (or random) one goes with it,
+    near a training one goes to training, else sha1 % 5 == 0 is held out; random-queue labels
+    are random. Faces are taken in queue order, as if each gets labelled."""
+    import hashlib
+    from manneko.pipeline import hq
+    assigned = {k: dict(v) for k, v in hq.load_split(lib.labels / "split.json").get("assigned", {}).items()}
+    rows = hq.read_labels(lib.labels)
+    hq.assign_splits(rows, hq.label_hashes(rows, lib.labels, assigned), {"assigned": assigned})
+    latest = {}
+    for r in rows:
+        key = (r.get("source") or {}).get("key")
+        if key and r.get("sha1") in assigned:
+            latest[key] = assigned[r["sha1"]]["split"]
+    base = {kind: sum(v == kind for v in latest.values()) for kind in ("train", "heldout", "random")}
+    for item in items:
+        path = lib.refs._image_path(item["id"], item.get("file") or "")
+        data = path.read_bytes() if path else None
+        img = hq.read_image(path) if data else None
+        if img is None:
+            continue
+        sha, h = hashlib.sha1(data).hexdigest(), hq.dhash(img)
+        if sha not in assigned:
+            kind = "random" if item.get("mode") == "random" else None
+            for want in (("heldout", "random"), ("train",)):
+                if kind is None and any(e["split"] in want and hq.hamming(h, e["hash"]) <= hq.SPLIT_DIST
+                                        for e in assigned.values()):
+                    kind = "heldout" if want[0] == "heldout" else "train"
+            assigned[sha] = {"hash": h, "split": kind or ("heldout" if int(sha[:8], 16) % 5 == 0 else "train")}
+        item["split"] = assigned[sha]["split"]
+    return {"base": base, "labeled": sorted(f"{lib.name}:{k}" for k in latest), "needs": ROUND_NEEDS}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quality", type=int, default=1200, help="Keep / skip faces to queue")
@@ -254,7 +295,13 @@ def main() -> None:
     items = [i for i in made if i]
     print(f"Images for {len(items)} faces in {img_dir} ({len(made) - len(items)} left out: face gone)", flush=True)
 
-    pack = {"made": time.strftime("%Y-%m-%d %H:%M"), "made_ns": time.time_ns(),
+    progress = {"quality": {"retrain_after": QUALITY_RETRAIN_AFTER}}
+    for name in RANDOM_LIBRARIES:
+        mine = [i for i in items if i["t"] == "a" and i["lib"] == name]
+        progress[name] = round_progress(by_name[name], mine)
+        print(f"{name} round so far: {progress[name]['base']} (needs {ROUND_NEEDS}); queued faces by split: "
+              f"{dict(__import__('collections').Counter(i.get('split') for i in mine))}", flush=True)
+    pack = {"made": time.strftime("%Y-%m-%d %H:%M"), "made_ns": time.time_ns(), "progress": progress,
             "items": [i for i in items if i["t"] == "q"], "angles": [i for i in items if i["t"] == "a"]}
     (OUT / "pack.json").write_text(json.dumps(pack, separators=(",", ":")), encoding="utf8")
     # Every queue made is kept: train_import.py looks faces up in all of them.

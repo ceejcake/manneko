@@ -56,6 +56,10 @@
                       opacity: 0; pointer-events: none; }
     #q-keep-mark { right: 1rem; color: var(--ink); }
     #q-skip-mark { left: 1rem; color: var(--spot); border-color: var(--spot); }
+    .progress { margin: 0; font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .progress b { color: var(--ink); font-weight: 600; }
+    .progress.stop { background: var(--spot); color: var(--paper-hi); padding: .55rem .7rem; font-size: 14.5px; }
+    .progress.stop b { color: var(--paper-hi); }
     .stage .badge.random { background: var(--spot); color: var(--paper-hi); border-color: var(--spot); }
     #head { position: absolute; pointer-events: none; opacity: .6; }
     .panel { padding: .8rem .9rem 1rem; display: flex; flex-direction: column; gap: .7rem; flex: 1; }
@@ -121,6 +125,7 @@
       <div style="display:flex;justify-content:space-between;gap:1rem;align-items:baseline">
         <p class="question">Keep as a reference? Is the face clear and well shown?</p>
       </div>
+      <p class="progress" id="q-progress" role="status"></p>
       <div class="row three big">
         <button type="button" id="q-skip">Skip</button>
         <button type="button" id="q-unsure">Not sure</button>
@@ -145,6 +150,7 @@
       <p class="note" id="a-note">Loading…</p>
     </div>
     <div class="panel">
+      <p class="progress" id="a-progress" role="status"></p>
       <div class="row three small" role="group" aria-label="Turn the picture">
         <button type="button" id="turn-ccw">↺ 90°</button>
         <button type="button" id="turn-180">180°</button>

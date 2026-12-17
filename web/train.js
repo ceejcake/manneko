@@ -101,7 +101,43 @@ function buildQueues() {
   queues.a = pack.angles.filter((i) => !isDone(i.key));
 }
 
+// When to stop and retrain (train_pack.py's opinion, in pack.progress): a pose round promotes a
+// model only with enough random and held-out labels; the Keep / skip queue goes stale after
+// ~100 ratings because it was picked from the model's scores when the queue was made.
+const savedAngle = (key) => {
+  const a = state.answered[key] || serverDone[key];
+  return a === "angle" || Boolean(a?.label);
+};
+const rated = (key) => {
+  const a = state.answered[key] || serverDone[key];
+  return ["good", "poor"].includes(a?.rating ?? a);
+};
+function progressNotes() {
+  const prog = pack.progress || {};
+  const q = $("q-progress");
+  if (prog.quality) {
+    const n = pack.items.filter((i) => rated(i.key)).length, need = prog.quality.retrain_after;
+    q.classList.toggle("stop", n >= need);
+    q.innerHTML = n >= need
+      ? `<b>Good place to stop:</b> ${n} new ratings. Import and retrain the quality model on the PC, then make a new queue: these faces were picked from the old scores.`
+      : `Quality retrain worth it after <b>${need}</b> new ratings: <b>${n}</b> so far.`;
+  }
+  const a = $("a-progress"), hq = prog.hq;
+  if (!hq) return void (a.hidden = true);
+  const labeled = new Set(hq.labeled);
+  const have = { ...hq.base };
+  for (const i of pack.angles) if (i.lib === "hq" && i.split && !labeled.has(i.key) && savedAngle(i.key)) have[i.split] = (have[i.split] || 0) + 1;
+  const parts = Object.entries(hq.needs).map(([k, need]) =>
+    `${k === "heldout" ? "held-out" : k} <b>${Math.min(have[k] || 0, 999)}/${need}</b>${(have[k] || 0) >= need ? " ✓" : ""}`);
+  const done = Object.entries(hq.needs).every(([k, need]) => (have[k] || 0) >= need);
+  a.classList.toggle("stop", done);
+  a.innerHTML = done
+    ? `<b>Good place to stop:</b> enough for a pixiv + osu! retrain (${parts.join(" · ")}). Import and run hq round on the PC; more labels can wait for the next queue.`
+    : `Next pixiv + osu! retrain needs ${parts.join(" · ")} (training labels: ${have.train || 0}).`;
+}
+
 function tallies() {
+  progressNotes();
   const count = (items) => items.filter((i) => isDone(i.key)).length;
   const kept = Object.values({ ...serverDone, ...state.answered }).filter((a) => a === "good" || a?.rating === "good").length;
   $("q-tally").textContent = `${count(pack.items).toLocaleString()} of ${pack.items.length.toLocaleString()} rated · ${kept} kept · queue made ${pack.made}`;
