@@ -99,16 +99,20 @@ def model_version(registry: dict, kind: str, fingerprint: dict, today: str) -> i
 
 def build_info(web_manifest: dict, final_csv: Path = ROOT / "data" / "final.csv",
                registry: Path = VERSIONS, today: str | None = None,
-               quality_pred: Path = ROOT / "data" / "quality_pred.csv") -> list[str]:
-    """The line under the logo: the pose model (its results, data/final.csv), the quality filter
+               quality_pred: Path = ROOT / "data" / "quality_pred.csv",
+               pose_table: Path = ROOT / "data" / "pose_v2" / "results.csv") -> list[str]:
+    """The line under the logo: the pose model (its results: data/final.csv picks the faces,
+    data/pose_v2/results.csv holds the angles the site shows), the quality filter
     that picked the images (filter-version.json from twitter-likes-sorter's export_references.py)
     and the quality model that orders them (data/quality_pred.csv, from `hq quality`), each by its
     number in model-versions.json. A new model gets the next number, recorded there."""
     today = today or time.strftime("%Y-%m-%d")
     before = registry.read_text(encoding="utf8")
     versions = json.loads(before)
-    pose = model_version(versions, "pose model",
-                         {"final_csv_sha256": hashlib.sha256(final_csv.read_bytes()).hexdigest()}, today)
+    pose_print = {"final_csv_sha256": hashlib.sha256(final_csv.read_bytes()).hexdigest()}
+    if pose_table and Path(pose_table).exists():
+        pose_print["pose_table_sha256"] = hashlib.sha256(Path(pose_table).read_bytes()).hexdigest()
+    pose = model_version(versions, "pose model", pose_print, today)
     f = web_manifest.get("filter")
     filt = (f"Quality filter v{model_version(versions, 'quality filter', f, today)} ({f['labels']:,} labels)"
             if f else "Quality filter (unversioned)")

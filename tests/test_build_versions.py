@@ -15,16 +15,19 @@ class BuildVersionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.final = self.dir / "final.csv"
         self.final.write_text("id,yaw\n1,0\n", encoding="utf8")
+        self.table = self.dir / "results.csv"
+        self.table.write_text("image,face,yaw\n1.jpg,0,0\n", encoding="utf8")
         self.registry = self.dir / "model-versions.json"
         self.registry.write_text(json.dumps({
             "pose model": [{"version": 1, "published": "2026-12-12",
-                            "final_csv_sha256": hashlib.sha256(self.final.read_bytes()).hexdigest()}],
+                            "final_csv_sha256": hashlib.sha256(self.final.read_bytes()).hexdigest(),
+                            "pose_table_sha256": hashlib.sha256(self.table.read_bytes()).hexdigest()}],
             "quality filter": [{"version": 1, "published": "2026-12-12"},
                                {"version": 2, "published": "2026-12-13", **FILTER}]}), encoding="utf8")
 
     def info(self, manifest, quality_pred=None):
         return build.build_info(manifest, final_csv=self.final, registry=self.registry, today="2026-12-20",
-                                quality_pred=quality_pred or self.dir / "no_quality_pred.csv")
+                                quality_pred=quality_pred or self.dir / "no_quality_pred.csv", pose_table=self.table)
 
     def test_known_models_keep_their_numbers(self):
         before = self.registry.read_text(encoding="utf8")
@@ -55,6 +58,13 @@ class BuildVersionTest(unittest.TestCase):
         pred.write_text("file,face,bbox,overall\n1.jpg,0,1 2 3 4,0.7\n", encoding="utf8")
         pred.with_suffix(".json").write_text(json.dumps({"ratings": {"overall": 1100}}), encoding="utf8")
         self.assertEqual(self.info({"filter": FILTER}, pred)[2], "Quality model v2 (1,100 ratings)")
+
+    def test_new_angles_alone_are_a_new_pose_model(self):
+        self.table.write_text("image,face,yaw\n1.jpg,0,7\n", encoding="utf8")
+        self.assertEqual(self.info({"filter": FILTER})[0], "Beta · pose model v2")
+        saved = json.loads(self.registry.read_text(encoding="utf8"))
+        self.assertEqual(saved["pose model"][-1]["pose_table_sha256"],
+                         hashlib.sha256(self.table.read_bytes()).hexdigest())
 
     def test_no_quality_model_means_no_line(self):
         self.assertEqual(len(self.info({"filter": FILTER})), 2)
