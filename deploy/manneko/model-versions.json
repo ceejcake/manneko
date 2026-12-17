@@ -35,6 +35,13 @@
       "published": "2026-12-16",
       "quality_pred_sha256": "343607fa96cec4280439dc36870412b4b0d4920e404a8b773f230eac703ccebd",
       "ratings": 1007
+    },
+    {
+      "version": 2,
+      "published": "2026-12-16",
+      "quality_pred_sha256": "00c8d99811a87ca71489516956a7783837dc7cf0b1a0d22ae8fd1f9963b34d63",
+      "ratings": 1207,
+      "note": "hq quality over pixiv + osu!, Danbooru and Twitter ratings, 2026-12-16 21:07; includes the phone's Keep / skip ratings"
     }
   ]
 }
