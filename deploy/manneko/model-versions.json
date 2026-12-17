@@ -12,6 +12,13 @@
       "final_csv_sha256": "2b4592c6e4b64600dc929cc1fd571b882c537f96178e2e3f1407603f5f1bf1a0",
       "pose_table_sha256": "a92204515471c865b02e91283b3cb7c5d3ae7f30d704fdff2b6e5d792a6138fb",
       "note": "pose_net_hq of the 2026-12-16 joint round (pixiv + osu! and Danbooru labels), fused with the landmark solver; the site's first angles from it"
+    },
+    {
+      "version": 3,
+      "published": "2026-12-17",
+      "final_csv_sha256": "2b4592c6e4b64600dc929cc1fd571b882c537f96178e2e3f1407603f5f1bf1a0",
+      "pose_table_sha256": "08f33d019375ce96af35d114fc5aab4eb6e922a59d198098e492592d9fcec42a",
+      "note": "recommended previews of docs/pose-improvements.md, promoted with fuse_pose --promote: danbooru-multi (Danbooru yaw calibration, extra crop views) and hq-adaptive (shared yaw calibration, extra views, adaptive landmark weights) for pixiv + osu!; Twitter keeps its v2 table. 210 evaluation faces: 8.12 -> 7.26 deg mean rotation error"
     }
   ],
   "quality filter": [
