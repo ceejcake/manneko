@@ -3,7 +3,8 @@
 The Worker keeps each batch the phone sent as train/inbox/<batch>.json in R2. This reads the ones
 not imported yet (dist/manneko-train/imported.txt) and writes, per face, the latest answer:
 
-  * Keep / skip  -> <labels>/quality.jsonl, Keep as good and Skip as poor (via "phone"), the same
+  * Keep / skip  -> <labels>/quality.jsonl, Keep as good and Skip as poor (via "phone"; a skip keeps
+                    the reasons picked for it, see SKIP_REASONS), the same
                     records the local Keep / skip page writes. Retrain the quality model afterwards
                     (the keep-skip-all page does it by itself after 25 ratings, or run
                     `hq quality ... --also ...` by hand).
@@ -38,6 +39,10 @@ import upload_r2  # noqa: E402
 OUT = train_pack.OUT
 IMPORTED = OUT / "imported.txt"
 AXES = ("yaw", "pitch", "roll")
+
+
+# Why a face was skipped (the phone's optional reason buttons), as saved in quality.jsonl.
+SKIP_REASONS = {"low_res": "low res", "anatomy": "unwanted anatomy", "unclear_face": "unclear or covered face"}
 
 
 def r2(env: dict, method: str, key: str = "", query: dict | None = None) -> bytes:
@@ -126,7 +131,7 @@ def main() -> None:
     for lib in libs.values():
         lib.refs.refs()   # loads the faces (_by_key is filled lazily)
     out: dict[Path, list[dict]] = {}
-    counts = {"good": 0, "poor": 0, "angle": 0, "skip": 0, "left out": 0}
+    counts = {"good": 0, "poor": 0, "angle": 0, "skip": 0, "left out": 0, **{f"skip: {v}": 0 for v in SKIP_REASONS.values()}}
     for (t, key), a in latest.items():
         if a.get("undo"):
             continue
@@ -142,8 +147,12 @@ def main() -> None:
         if t == "q" and a.get("rating") in ("good", "poor"):
             out.setdefault(lib.labels / "quality.jsonl", []).append(dict(
                 key=local, rating=a["rating"], saved_ns=ns, file=ref["file"], bbox=ref["bbox"],
-                metrics=ref.get("metrics"), detail=ref.get("detail"), via="phone", predicted=item.get("qp")))
+                metrics=ref.get("metrics"), detail=ref.get("detail"), via="phone", predicted=item.get("qp"),
+                **({"reasons": reasons} if (reasons := [r for r in a.get("reasons") or () if r in SKIP_REASONS])
+                   and a["rating"] == "poor" else {})))
             counts[a["rating"]] += 1
+            for r in reasons if a["rating"] == "poor" else ():
+                counts[f"skip: {SKIP_REASONS[r]}"] += 1
             continue
         if t != "a":
             continue
@@ -181,6 +190,9 @@ def main() -> None:
 
     print(f"Keep {counts['good']}, skip {counts['poor']}; angles {counts['angle']}, angle skips {counts['skip']}; "
           f"left out {counts['left out']} (face gone or its box moved)")
+    if counts["poor"]:
+        print("Skip reasons: " + ", ".join(f"{v} {counts[f'skip: {v}']}" for v in SKIP_REASONS.values())
+              + f" (of {counts['poor']} skips)")
     for path, rows in out.items():
         print(f"  {len(rows):4d} -> {path}")
     if args.dry_run:

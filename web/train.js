@@ -222,11 +222,25 @@ function place(stage, img, size, box, whole) {
 // ---------------------------------------------------------------------------
 
 let wholeImage = false;
+const reasonButtons = [...document.querySelectorAll("#q-reasons button")];
+const pickedReasons = () => reasonButtons.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.reason);
+function setReasons(list = []) {
+  for (const b of reasonButtons) b.setAttribute("aria-pressed", String(list.includes(b.dataset.reason)));
+}
+for (const b of reasonButtons) {
+  b.onclick = () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+}
+let reasonsFor = null;   // the face the reason buttons show: they reset when the face changes
 
 function renderQuality() {
   const item = current("q");
   const note = $("q-note");
   for (const id of ["q-skip", "q-unsure", "q-keep", "q-zoom"]) $(id).disabled = !item;
+  for (const b of reasonButtons) b.disabled = !item;
+  if (item?.key !== reasonsFor) {   // a new face: show the reasons given for it before, if any
+    reasonsFor = item?.key ?? null;
+    setReasons(state.answered[item?.key]?.reasons);
+  }
   $("q-back").disabled = at.q <= 0;
   if (!item) {
     $("q-img").hidden = true; $("q-box").hidden = true; $("q-badge").hidden = true;
@@ -266,7 +280,8 @@ function rate(rating) {
     queues.q.push(item);
     persist();
   } else {
-    answer({ t: "q", key: item.key, rating });
+    const reasons = rating === "poor" ? pickedReasons() : [];
+    answer({ t: "q", key: item.key, rating, ...(reasons.length ? { reasons } : {}) });
     state.unsure = state.unsure.filter((k) => k !== item.key);
   }
   wholeImage = false;

@@ -80,6 +80,9 @@
     .hint { margin: 0; color: var(--ink-2); font-size: 13px; }
     .confidence { display: grid; gap: .3rem; }
     .confidence .label span { text-transform: none; letter-spacing: 0; font: 13px "Libre Franklin", system-ui, sans-serif; color: var(--ink-2); }
+    .reasons { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .4rem; }
+    .reasons button { min-height: 44px; padding: .3rem .4rem; font-size: 13.5px; line-height: 1.2; border-color: var(--ink-3); }
+    .reasons button[aria-pressed="true"] { background: var(--spot); border-color: var(--spot); color: var(--paper-hi); font-weight: 600; }
     .scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
     .scale button { padding: 0; min-height: 40px; font-size: 14px; font-variant-numeric: tabular-nums; border-color: var(--ink-3); }
     .scale button[aria-pressed="true"] { background: var(--spot); border-color: var(--spot); color: var(--paper-hi); font-weight: 600; }
@@ -126,6 +129,12 @@
         <p class="question">Keep as a reference? Is the face clear and well shown?</p>
       </div>
       <p class="progress" id="q-progress" role="status"></p>
+      <p class="label" id="q-reasons-label">Skip because · optional, pick any</p>
+      <div class="reasons" id="q-reasons" role="group" aria-labelledby="q-reasons-label">
+        <button type="button" data-reason="low_res" aria-pressed="false">Low res</button>
+        <button type="button" data-reason="anatomy" aria-pressed="false">Unwanted anatomy</button>
+        <button type="button" data-reason="unclear_face" aria-pressed="false">Unclear or covered face</button>
+      </div>
       <div class="row three big">
         <button type="button" id="q-skip">Skip</button>
         <button type="button" id="q-unsure">Not sure</button>
@@ -136,7 +145,7 @@
         <button type="button" id="q-zoom">Whole image</button>
         <a class="link" id="q-source" target="_blank" rel="noopener noreferrer">Source</a>
       </div>
-      <p class="hint">Swipe right to keep, left to skip.</p>
+      <p class="hint">Swipe right to keep, left to skip. Picking a reason marks the skip; Skip or a left swipe saves it.</p>
       <p class="meta" id="q-meta"></p>
       <p class="tally" id="q-tally"></p>
     </div>
