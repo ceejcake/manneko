@@ -487,9 +487,10 @@ async function start() {
   const data = await res.json();
   pack = data.pack;
   serverDone = data.done || {};
-  // Answers the server already has needn't be kept here; ones still waiting to send are.
+  // Once sent, the server's record is the one that counts (so a face put back in the queue on the
+  // PC comes back here too); answers still waiting to send stay.
   const waiting = new Set([...state.outbox, ...(state.pending?.answers || [])].map((a) => a.key));
-  for (const k of Object.keys(state.answered)) if (!waiting.has(k) && k in serverDone) delete state.answered[k];
+  for (const k of Object.keys(state.answered)) if (!waiting.has(k)) delete state.answered[k];
   persist();
   buildQueues();
   showTab(state.tab === "a" ? "a" : "q");
