@@ -3,7 +3,7 @@
 // until the Worker has them, so a dropped connection (a plane's wifi) loses nothing; the PC
 // imports them later (deploy/manneko/train_import.py).
 import * as THREE from "three";
-import { buildLoomis, disposeGroup, headMeshReady, makeHead3D, setHeadPose } from "./head.js";
+import { anglesToR, buildLoomis, disposeGroup, headMeshReady, makeHead3D, matMul, rad, rotZ, setHeadPose } from "./head.js";
 
 const $ = (id) => document.getElementById(id);
 const SOURCES = { danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "X" };
@@ -277,7 +277,11 @@ $("q-zoom").onclick = () => { wholeImage = !wholeImage; renderQuality(); };
 const AXES = ["yaw", "pitch", "roll"];
 const LIMITS = { yaw: 180, pitch: 90, roll: 180 };
 const HEAD_FILL = 1.6;                   // head view side = this x the face box's long side
+// The picture is shown turned by `view` degrees (clockwise) so the face stands upright on the
+// screen; `pose` is the head as it looks on the screen. What is saved is the pose in the
+// picture itself: the screen turn undone (a turn of the camera, before the YXZ angles).
 let pose = { yaw: 0, pitch: 0, roll: 0 };
+let view = 0;
 let headShown = true;
 let shownAngle = null;                   // the face the head and sliders were last set for
 let confidence = null;                   // 1..10, optional, like the pose checker's "My angle confidence"
@@ -314,18 +318,52 @@ let frame = 0;
 const draw = () => { frame ||= requestAnimationFrame(() => { frame = 0; setHeadPose(head, pose); renderer.render(scene, camera); }); };
 headMeshReady.then(draw);
 
+const deg = (r) => (r * 180) / Math.PI;
+// Inverse of anglesToR (R = rotY(-yaw) rotX(-pitch) rotZ(roll)).
+function rToAngles(R) {
+  const pitch = -deg(Math.asin(Math.max(-1, Math.min(1, -R[1][2]))));
+  return { yaw: -deg(Math.atan2(R[0][2], R[2][2])), pitch, roll: deg(Math.atan2(R[1][0], R[1][1])) };
+}
+// A picture turned clockwise by t degrees on screen turns every head in it by t as well.
+const turned = (angles, t) => rToAngles(matMul(rotZ(rad(t)), anglesToR(angles)));
+const toScreen = (picturePose) => turned(picturePose, view);
+const toPicture = (screenPose) => turned(screenPose, -view);
+window.__trainPose = { turned, rToAngles };   // for checking the conversion in a console
+
 const wrap = (v, limit) => (limit === 180 ? ((((v + 180) % 360) + 360) % 360) - 180 : Math.max(-limit, Math.min(limit, v)));
+let wasScreen = { yaw: 0, pitch: 0, roll: 0 };   // the estimate, as it looks with the picture turned
+function setView(t, item) {
+  view = ((((t + 180) % 360) + 360) % 360) - 180;
+  if (item) wasScreen = toScreen(item.pose);
+}
 function setPose(p) {
   pose = { yaw: wrap(p.yaw, 180), pitch: wrap(p.pitch, 90), roll: wrap(p.roll, 180) };
   const item = current("a");
   for (const k of AXES) {
     $(`s-${k}`).value = pose[k];
-    const was = item ? item.pose[k] : null;
+    const was = item ? wasScreen[k] : null;
     $(`o-${k}`).innerHTML = `${Math.round(pose[k])}°` + (was != null && Math.round(was) !== Math.round(pose[k]) ? `<span class="was">was ${Math.round(was)}°</span>` : "");
   }
   draw();
 }
 for (const k of AXES) $(`s-${k}`).addEventListener("input", (e) => setPose({ ...pose, [k]: +e.target.value }));
+
+// Face centred in the stage, the picture turned by `view` around it, the head on top.
+function layoutAngles() {
+  const item = current("a"), stage = $("a-stage"), img = $("a-img");
+  if (!item) return;
+  const W = stage.clientWidth, H = stage.clientHeight, box = item.box;
+  const faceSide = Math.max(box[2] - box[0], box[3] - box[1]);
+  const s = Math.min(W, H) * 0.56 / faceSide;
+  const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+  Object.assign(img.style, { width: `${item.size[0]}px`, height: `${item.size[1]}px`,
+    transform: `translate(${W / 2}px, ${H / 2}px) rotate(${view}deg) scale(${s}) translate(${-cx}px, ${-cy}px)` });
+  const side = faceSide * HEAD_FILL * s;
+  Object.assign(headView.style, { left: `${W / 2 - side / 2}px`, top: `${H / 2 - side / 2}px`, width: `${side}px`, height: `${side}px` });
+  renderer.setSize(Math.round(side), Math.round(side), true);
+  headView.hidden = !headShown;
+  draw();
+}
 
 function renderAngles() {
   const item = current("a");
@@ -344,19 +382,14 @@ function renderAngles() {
   img.hidden = false;
   if (!img.src.endsWith(`img/${item.crop}`)) { img.removeAttribute("src"); img.src = `img/${item.crop}`; }
   const stage = $("a-stage");
-  const { s, x, y } = place(stage, img, item.size, null, true);
-  const box = item.box;
-  const side = Math.max(box[2] - box[0], box[3] - box[1]) * HEAD_FILL * s;
-  const cx = x + (box[0] + box[2]) / 2 * s, cy = y + (box[1] + box[3]) / 2 * s;
-  Object.assign(headView.style, { left: `${cx - side / 2}px`, top: `${cy - side / 2}px`, width: `${side}px`, height: `${side}px` });
-  renderer.setSize(Math.round(side), Math.round(side), true);
-  headView.hidden = !headShown;
   if (item !== shownAngle) {   // a new face: start from its estimate (or what you saved); a resize keeps your turn
     shownAngle = item;
     const prior = state.answered[item.key];
-    setPose(prior?.label || item.pose);
+    setView(prior?.view ?? -item.pose.roll, item);   // the estimated roll undone: the face stands upright
+    setPose(toScreen(prior?.label || item.pose));
     setConfidence(prior?.confidence ?? null);
   }
+  layoutAngles();
   $("a-badge").hidden = false;
   $("a-badge").textContent = `${SOURCES[item.origin] || item.origin}` + (item.reasons?.length ? ` · ${item.reasons[0]}` : "");
   sourceLink($("a-source"), item);
@@ -369,8 +402,10 @@ function renderAngles() {
 $("a-save").onclick = () => {
   const item = current("a");
   if (!item) return;
-  const changed = AXES.some((k) => Math.abs(pose[k] - item.pose[k]) >= 0.5);
-  answer({ t: "a", key: item.key, label: { ...pose }, predicted: item.pose, changed,
+  const raw = toPicture(pose);
+  const label = { yaw: wrap(raw.yaw, 180), pitch: wrap(raw.pitch, 90), roll: wrap(raw.roll, 180) };
+  const changed = AXES.some((k) => Math.abs(wrap(label[k] - item.pose[k], 180)) >= 0.5);
+  answer({ t: "a", key: item.key, label, predicted: item.pose, changed, view: Math.round(view * 10) / 10,
            ...(confidence ? { confidence } : {}) });
   advance("a");
 };
@@ -380,12 +415,20 @@ $("a-skip").onclick = () => {
   answer({ t: "a", key: item.key, skip: true });
   advance("a");
 };
-$("a-reset").onclick = () => { const item = current("a"); if (item) setPose(item.pose); };
+$("a-reset").onclick = () => {
+  const item = current("a");
+  if (!item) return;
+  setView(-item.pose.roll, item);
+  setPose(toScreen(item.pose));
+  layoutAngles();
+};
 $("a-back").onclick = () => back("a");
-// Quarter turns, for a head the model saw turned the wrong way round (roll + is clockwise on screen).
-$("turn-cw").onclick = () => setPose({ ...pose, roll: pose.roll + 90 });
-$("turn-ccw").onclick = () => setPose({ ...pose, roll: pose.roll - 90 });
-$("turn-180").onclick = () => setPose({ ...pose, roll: pose.roll + 180 });
+// Quarter turns of the picture, for a face the model saw the wrong way round: the head stays
+// upright on the screen, so the saved roll changes by the turn.
+const turnPicture = (t) => { const item = current("a"); if (!item) return; setView(view + t, item); setPose(pose); layoutAngles(); };
+$("turn-cw").onclick = () => turnPicture(90);
+$("turn-ccw").onclick = () => turnPicture(-90);
+$("turn-180").onclick = () => turnPicture(180);
 function toggleHead() { headShown = !headShown; headView.hidden = !headShown; $("a-toggle").textContent = headShown ? "Hide head" : "Show head"; }
 $("a-toggle").onclick = toggleHead;
 
@@ -416,7 +459,7 @@ $("a-toggle").onclick = toggleHead;
     if (pointers.size >= 2 && grab.angle != null) {
       let d = twist() - grab.angle;
       d = ((d + 540) % 360) - 180;
-      setPose({ ...grab.pose, roll: grab.pose.roll - d });
+      setPose({ ...grab.pose, roll: grab.pose.roll + d });   // follows the fingers (roll + is clockwise)
     } else if (pointers.size === 1) {
       const p = pointers.get(e.pointerId);
       const speed = 180 / Math.max(stage.clientWidth, 260);
