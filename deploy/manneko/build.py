@@ -1,8 +1,8 @@
 """Build the public beta of the reference browser (hyoseong.dev/manneko) as static files.
 
 The local browser (app.py + web/browse.html) needs the Python server for its data, face
-thumbnails and images. This writes everything it needs as plain files instead, for only the
-references whose image passed the twitter-likes-sorter quality filter (web-manifest.json):
+thumbnails and images. This writes everything it needs as plain files instead, for the faces of
+every library (Danbooru, pixiv + osu!, Twitter) whose quality model score is at least QUALITY_CUT:
 
   dist/manneko/site/                 page, scripts, styles, data   -> Worker static assets
       index.html                     web/browse.html, dev tools hidden, noindex
@@ -11,8 +11,10 @@ references whose image passed the twitter-likes-sorter quality filter (web-manif
       app.css                        browse.css + practice.css + the public overrides
       api/refs.json, api/feedback.json, fonts/, models/
   dist/manneko/bucket/thumb/<key>.webp  face crops for the grid    -> R2
+  dist/manneko/bucket/img/<id>.webp     full views made here (make_view)  -> R2
   dist/manneko/upload-list.tsv       every R2 object: key, local file, content type
-                                     (full views come straight from C:\\twitter-likes\\web\\full)
+                                     (Danbooru full views twitter-likes-sorter already made, in
+                                     C:\\twitter-likes\\web\\full, are used as they are)
 
 Everything index.html loads carries ?v=<hash of the file>, and worker.js lets browsers keep such
 files for good: a returning visitor downloads only the page itself and whatever changed.
@@ -25,6 +27,7 @@ folder named in MANNEKO_IMAGES.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import html
 import json
@@ -114,8 +117,12 @@ def build_info(web_manifest: dict, final_csv: Path = ROOT / "data" / "final.csv"
         pose_print["pose_table_sha256"] = hashlib.sha256(Path(pose_table).read_bytes()).hexdigest()
     pose = model_version(versions, "pose model", pose_print, today)
     f = web_manifest.get("filter")
-    filt = (f"Quality filter v{model_version(versions, 'quality filter', f, today)} ({f['labels']:,} labels)"
-            if f else "Quality filter (unversioned)")
+    if not f:
+        filt = "Quality filter (unversioned)"
+    elif f.get("by") == "quality model":   # the quality model itself, at a cutoff (main)
+        filt = f"Quality filter v{model_version(versions, 'quality filter', f, today)} (score {f['cutoff']:g}+)"
+    else:   # twitter-likes-sorter's filter (web-manifest.json)
+        filt = f"Quality filter v{model_version(versions, 'quality filter', f, today)} ({f['labels']:,} labels)"
     lines = [f"Beta · pose model v{pose}", filt]
     if quality_pred.exists():
         made = quality_pred.with_suffix(".json")
@@ -254,23 +261,132 @@ def build_train() -> None:
     (SITE / "train" / "index.html").write_text(page, encoding="utf8")
 
 
+# The public site: every library's faces whose quality model score is at least QUALITY_CUT (the
+# line the Keep / skip queue is built around). Danbooru is this checkout's data/; pixiv + osu! and
+# Twitter live in the main clone, outside git (as in train_pack.LIBRARIES).
+QUALITY_CUT = 0.7
+OTHER_LIBRARIES = [("hq", Path(r"C:\Users\ceejc\manneko\data_hq"), Path(r"C:\Users\ceejc\manneko\labels_hq")),
+                   ("twitter", Path(r"C:\Users\ceejc\manneko\data_twitter"),
+                    Path(r"C:\Users\ceejc\manneko\labels_twitter"))]
+# Full views: twitter-likes-sorter's export where it made one (Danbooru), else made here from the
+# best original there is: Danbooru originals fetched again (the library keeps 1024 px copies),
+# osu! backgrounds in the osu! folder, Twitter likes; pixiv keeps its 1200 px library copy.
+DANBOORU_ORIGINALS = Path(r"C:\Users\ceejc\manneko\dist\originals\danbooru")
+TWITTER_LIKES = Path(r"C:\twitter-likes\likes")
+FULL_SIDE, HEAD_TARGET, FULL_QUALITY = 1600, 500, 82   # long side; kept larger (never upscaled) for small heads
+
+
+def original_for(name: str, ref_id: int, source: dict | None) -> Path | None:
+    """The full-size original of an image, or None to use the library copy."""
+    if name == "danbooru":
+        hits = sorted(DANBOORU_ORIGINALS.glob(f"{ref_id}.*")) if DANBOORU_ORIGINALS.exists() else []
+        return hits[0] if hits else None
+    if not source:
+        return None
+    if source.get("source") == "osu" and source.get("origin"):
+        return Path(source["origin"])
+    if source.get("source") == "twitter" and source.get("title"):
+        return TWITTER_LIKES / source["title"]
+    return None
+
+
+def make_view(src: Path, lib_path: Path, dst: Path, head_lib_px: float) -> tuple[int, int]:
+    """A full view like twitter-likes-sorter's: long side FULL_SIDE, or larger (up to the original)
+    when the biggest head would come out under HEAD_TARGET. The original is used only if it has the
+    library copy's shape, so the face boxes still line up; otherwise the library copy is."""
+    with Image.open(lib_path) as lib_im:
+        lib_w, lib_h = lib_im.size
+    use = lib_path
+    if src is not None and src.exists():
+        try:
+            with Image.open(src) as im:
+                w, h = im.size
+            if abs(w / h - lib_w / lib_h) <= 0.02 * lib_w / lib_h and w >= lib_w:
+                use = src
+        except OSError:
+            pass
+    if dst.exists() and dst.stat().st_mtime >= use.stat().st_mtime:
+        with Image.open(dst) as im:
+            return im.size
+    with Image.open(use) as im:
+        im.load()
+        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            im = Image.new("RGB", rgba.size, (255, 255, 255))
+            im.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            im = im.convert("RGB")
+        head = head_lib_px * im.width / lib_w
+        s = min(1.0, FULL_SIDE / max(im.size))
+        if head * s < HEAD_TARGET:
+            s = min(1.0, HEAD_TARGET / max(head, 1.0))
+        if s < 1:
+            im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.LANCZOS)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".tmp")
+        im.save(tmp, "WEBP", quality=FULL_QUALITY, method=4)
+        tmp.replace(dst)
+        return im.size
+
+
 def main() -> None:
     from manneko import app
-    library = app.RefLibrary((ROOT / "data").resolve(), True)
-    queue = app.LabelQueue((ROOT / "data").resolve(), app.LABEL_DIR, True)
-    queue.library = library
-    all_refs = library.refs()
-    feedback = queue.feedback()
-    hidden = set(feedback["hidden"])
+    libs = [("danbooru", (ROOT / "data").resolve(), app.LABEL_DIR)]
+    libs += [(n, d, l) for n, d, l in OTHER_LIBRARIES if (d / "final.csv").exists()]
+    ready = WEB_EXPORT / "full" / "danbooru"   # twitter-likes-sorter's Danbooru full views
 
-    web_manifest = json.loads((WEB_EXPORT / "web-manifest.json").read_text(encoding="utf8"))
-    web = web_manifest["images"]
-    full = {int(e["id"].split("/")[1]): e for e in web if e["source"] == "danbooru"}
+    refs, boxes, owner, edits, total = [], {}, {}, {}, 0
+    views = {}   # image id -> (library, library image path, original or None, ready view or None, head px)
+    per_lib = {}
+    for name, data, labels in libs:
+        library = app.RefLibrary(data, True)
+        queue = app.LabelQueue(data, labels, True)
+        queue.library = library
+        all_refs = library.refs()
+        total += len(all_refs)
+        feedback = queue.feedback()
+        hidden = set(feedback["hidden"])
+        rows = {}
+        if name != "danbooru":
+            with open(data / "sources.csv", encoding="utf8") as fh:
+                rows = {r["id"]: r for r in csv.DictReader(fh)}
+        kept = [r for r in all_refs if r["key"] not in hidden and (r.get("qp") or 0) >= QUALITY_CUT]
+        per_lib[name] = (len(kept), len({r["id"] for r in kept}))
+        for r in kept:
+            if r["id"] in views and views[r["id"]][0] is not library:
+                sys.exit(f"image id {r['id']} is in two libraries: the public site needs ids unique")
+            lib_path = library._image_path(r["id"], library._by_key[r["key"]]["file"])
+            bbox = r.get("bbox") or [0, 0, 0, 0]
+            head = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+            if r["id"] not in views:
+                done = ready / f"{r['id']}.webp" if name == "danbooru" else None
+                views[r["id"]] = [library, lib_path, original_for(name, r["id"], rows.get(str(r["id"]))),
+                                  done if done and done.exists() else None, head]
+            else:
+                views[r["id"]][4] = max(views[r["id"]][4], head)
+            owner[r["key"]] = library
+            refs.append(r)
+        keys = {r["key"] for r in kept}
+        edits.update({k: v for k, v in feedback["edits"].items() if k in keys})
 
-    refs, sizes, boxes = [], {}, {}
-    for r in all_refs:
-        if r["id"] not in full or r["key"] in hidden:
-            continue
+    def view(item):
+        ref_id, (library, lib_path, original, done, head) = item
+        if done is not None:
+            with Image.open(done) as im:
+                size, path = im.size, done
+        else:
+            path = BUCKET / "img" / f"{ref_id}.webp"
+            size = make_view(original, lib_path, path, head)
+        with Image.open(lib_path) as im:
+            return ref_id, path, size[0] / im.size[0]
+
+    print(f"Full views for {len(views):,} images ({sum(1 for v in views.values() if v[3] is None):,} made here) ...",
+          flush=True)
+    with ThreadPoolExecutor(8) as ex:
+        made = {i: (p, s) for i, p, s in ex.map(view, views.items())}
+
+    public = []
+    for r in refs:
         # Left out of the public data: the local file name, empty fields (the page reads a
         # missing field as empty) and the post address the page can work out from the id.
         r = {k: v for k, v in r.items() if k != "file" and v is not None
@@ -279,21 +395,18 @@ def main() -> None:
             r["qp"] = round(r["qp"], 2)   # quality model score: the page's Random order favours high ones
         boxes[r["key"]] = r.get("bbox")  # unscaled: what the face crop is cut from
         if r.get("bbox"):
-            # Boxes are in data/images pixels (long side <= 1024); the full view is the
-            # head-sized WebP, so scale them to it.
-            if r["id"] not in sizes:
-                p = library._image_path(r["id"], library._by_key[r["key"]]["file"])
-                with Image.open(p) as im:
-                    sizes[r["id"]] = full[r["id"]]["w"] / im.size[0]
-            r["bbox"] = [round(v * sizes[r["id"]]) for v in r["bbox"]]
-        refs.append(r)
+            # Boxes are in library image pixels; the full view is larger, so scale them to it.
+            r["bbox"] = [round(v * made[r["id"]][1]) for v in r["bbox"]]
+        public.append(r)
+    refs = public
     keys = {r["key"] for r in refs}
-    public_feedback = {"edits": {k: v for k, v in feedback["edits"].items() if k in keys},
-                       "hidden": [], "quality": {}, "human_confidence": {}, "reserved": []}
-    info = build_info(web_manifest)
+    public_feedback = {"edits": edits, "hidden": [], "quality": {}, "human_confidence": {}, "reserved": []}
+    info = build_info({"filter": quality_filter()})
     build_site(refs, public_feedback, info)
-    print(f"{len(refs):,} references from {len({r['id'] for r in refs}):,} images "
-          f"(of {len(all_refs):,} local references); {len(public_feedback['edits']):,} hand-corrected angles")
+    for name, (faces, images) in per_lib.items():
+        print(f"  {name}: {faces:,} faces from {images:,} images")
+    print(f"{len(refs):,} references from {len({r['id'] for r in refs}):,} images (of {total:,} local "
+          f"references; quality model score >= {QUALITY_CUT}); {len(edits):,} hand-corrected angles")
     print(f"Under the logo: {' / '.join(info)}")
 
     (BUCKET / "thumb").mkdir(parents=True, exist_ok=True)
@@ -305,7 +418,7 @@ def main() -> None:
     def thumb(key: str) -> str | None:
         dst = BUCKET / "thumb" / f"{key}.webp"
         if not dst.exists() or old_boxes.get(key) != boxes[key]:
-            crop = library.face_crop(key)
+            crop = owner[key].face_crop(key)
             if crop is None:
                 return key
             tmp = dst.with_suffix(".tmp")   # a build stopped half-way leaves no broken crop behind
@@ -319,13 +432,20 @@ def main() -> None:
         sys.exit(f"{len(missing)} thumbnails could not be made, e.g. {missing[:3]}")
     boxes_file.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf8")
 
-    lines = [f"img/{i}.webp\t{WEB_EXPORT / full[i]['full']}\timage/webp" for i in sorted({r['id'] for r in refs})]
+    lines = [f"img/{i}.webp\t{made[i][0]}\timage/webp" for i in sorted({r['id'] for r in refs})]
     lines += [f"thumb/{k}.webp\t{BUCKET / 'thumb' / (k + '.webp')}\timage/webp" for k in sorted(keys)]
     (OUT / "upload-list.tsv").write_text("\n".join(lines) + "\n", encoding="utf8")
     size = sum(Path(l.split("\t")[1]).stat().st_size for l in lines) / 2**30
     print(f"R2 upload list: {len(lines):,} objects, {size:.2f} GB -> {OUT / 'upload-list.tsv'}")
     print(f"site: {sum(1 for p in SITE.rglob('*') if p.is_file())} files, "
           f"{sum(p.stat().st_size for p in SITE.rglob('*') if p.is_file()) / 2**20:.1f} MB")
+
+
+def quality_filter() -> dict:
+    """What picked the public faces: the quality model (its ratings) at QUALITY_CUT."""
+    made = ROOT / "data" / "quality_pred.json"
+    ratings = json.loads(made.read_text(encoding="utf8"))["ratings"].get("overall") if made.exists() else None
+    return {"by": "quality model", "cutoff": QUALITY_CUT, "ratings": ratings}
 
 
 if __name__ == "__main__":
