@@ -101,29 +101,44 @@ def pick_quality(libs, n: int) -> list[dict]:
              "characters": it["characters"], "edge": it["edge"]} for it in items]
 
 
-def pick_angles(libs, n: int) -> list[dict]:
+RANDOM_LIBRARIES = ("hq",)   # where the pose round lacks random (test-set) labels
+
+
+def pick_angles(libs, n: int, n_random: int = 0) -> list[dict]:
+    """Angle faces: first n_random from the random queue (the pose checker's fixed shuffle: an
+    unbiased test set that hq round needs 30 of to promote a model, never trained on), then n
+    low-confidence ("clear") faces, pixiv + osu! before Danbooru (hq round learns from those)."""
     from manneko import app
     pose_libs = [lib for lib in libs if lib.name in ANGLE_LIBRARIES]
-    per = -(-n // max(1, len(pose_libs)))
-    out = []
+
+    def entry(lib, it, mode):
+        # Random faces need not be in the browser library (no ref): the queue row carries enough.
+        ref = lib.refs._by_key.get(it["key"]) or {}
+        pose = ref if ref else it
+        if any(pose.get(k) is None for k in ("yaw", "pitch", "roll")) or len(it.get("bbox") or ()) != 4:
+            return None
+        return {"t": "a", "mode": mode, "key": f"{lib.name}:{it['key']}", "lib": lib.name, "id": it["id"],
+                "file": it["file"], "bbox": [round(float(v), 1) for v in it["bbox"]],
+                "pose": {k: round(float(pose[k]), 1) for k in ("yaw", "pitch", "roll")},
+                "reasons": ["Random sample (test set)"] if mode == "random" else it["reasons"][1:4],
+                "origin": ref.get("origin") or app.source_index(lib.data).get(str(it["id"])) or "danbooru",
+                "url": lib.link(ref or {"id": it["id"], "origin": ""}), "artist": it.get("artist") or "",
+                "characters": it.get("characters") or ""}
+
+    randoms, clear = [], {}
     for lib in pose_libs:
         queue = app.LabelQueue(lib.data, lib.labels, True)
         queue.library = lib.refs
-        for it in queue.next("clear", per)["items"]:
-            ref = lib.refs._by_key.get(it["key"])
-            if not ref:
-                continue
-            out.append({"t": "a", "key": f"{lib.name}:{it['key']}", "lib": lib.name, "id": it["id"],
-                        "pose": {k: round(float(ref[k]), 1) for k in ("yaw", "pitch", "roll")},
-                        "reasons": it["reasons"][1:4], "origin": ref.get("origin") or "danbooru",
-                        "url": lib.link(ref), "artist": ref.get("artist") or "",
-                        "characters": ref.get("characters") or ""})
+        if lib.name in RANDOM_LIBRARIES and n_random:
+            randoms += [e for it in queue.next("random", n_random)["items"] if (e := entry(lib, it, "random"))]
+        clear[lib.name] = [e for it in queue.next("clear", n)["items"] if (e := entry(lib, it, "clear"))]
+    taken = {i["key"] for i in randoms}
+    ordered = [i for name in ANGLE_LIBRARIES for i in clear.get(name, []) if i["key"] not in taken]
+    out = randoms + ordered[:n]
     v4_poses(libs, out)
-    # Alternate the libraries so a short session sees both.
-    by_lib = {name: [i for i in out if i["lib"] == name] for name in ANGLE_LIBRARIES}
-    mixed = [i for group in zip(*by_lib.values()) for i in group]
-    longest = max(by_lib.values(), key=len, default=[])
-    return (mixed + longest[len(mixed) // max(1, len(by_lib)):])[:n]
+    for i in randoms:
+        i["reasons"] = ["Random sample (test set)"]
+    return out
 
 
 def v4_poses(libs, items: list[dict]) -> None:
@@ -158,9 +173,8 @@ def v4_poses(libs, items: list[dict]) -> None:
               in enumerate(zip(index["image"], index["face"], index["bbox"], index["ok"])) if ok}
         rows, picks, keep = [], [], []
         for item in mine:
-            ref = lib.refs._by_key[item["key"].split(":", 1)[1]]
             face = int(item["key"].rsplit("_", 1)[1])
-            hits = [(k, r) for k, r in solver.items() if k[0] == Path(ref["file"]).name and k[1] == face]
+            hits = [(k, r) for k, r in solver.items() if k[0] == Path(item["file"]).name and k[1] == face]
             hit = next(((k, r) for k, r in hits if k in at), None)
             if hit is None:
                 continue
@@ -186,7 +200,9 @@ def v4_poses(libs, items: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quality", type=int, default=1200, help="Keep / skip faces to queue")
-    ap.add_argument("--angles", type=int, default=400, help="faces to queue for angle review")
+    ap.add_argument("--angles", type=int, default=400, help="low-confidence faces to queue for angle review")
+    ap.add_argument("--random", type=int, default=40,
+                    help="random-queue (test set) pixiv + osu! faces, asked first")
     ap.add_argument("--dry-run", action="store_true", help="make the files; upload nothing")
     ap.add_argument("--angles-only", action="store_true",
                     help="keep the current queue's Keep / skip faces as they are; pick the angle faces again")
@@ -200,7 +216,7 @@ def main() -> None:
         quality = json.loads((OUT / "pack.json").read_text(encoding="utf8"))["items"]
     else:
         quality = pick_quality(libs, args.quality)
-    angles = pick_angles(libs, args.angles)
+    angles = pick_angles(libs, args.angles, args.random)
     print(f"Picked {len(quality)} Keep / skip faces and {len(angles)} angle faces ({time.time() - t:.0f} s)", flush=True)
 
     img_dir = OUT / "img"
@@ -212,6 +228,8 @@ def main() -> None:
         lib = by_name[item["lib"]]
         local = item["key"].split(":", 1)[1]
         ref = lib.refs._by_key.get(local)
+        if item.get("mode") == "random" and not ref:   # a random face outside the browser library
+            ref = {"id": item["id"], "file": item["file"], "bbox": item["bbox"]}
         if not ref or len(ref.get("bbox") or ()) != 4:
             return None
         im = open_image(lib, ref)

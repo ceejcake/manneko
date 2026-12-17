@@ -66,7 +66,9 @@ time, and keeps the answers in R2 until they are imported. Run from the repo roo
    queue, each started from the v4 network's estimate: it needs `models/pose_net/v4_step3000.pt`
    from the `pose-net-v4` release, else the v2 angles stay, which read many turned heads as
    upright), uploads their crops to `train/img/` and the queue to `train/pack.json`.
-   `--angles-only` keeps the current Keep / skip faces and picks only the angle faces again. Rerun it for a
+   `--angles-only` keeps the current Keep / skip faces and picks only the angle faces again.
+   The angle queue starts with 40 random pixiv + osu! faces (`--random`; imported as Random-mode
+   labels, the test set `hq round` needs 30 of), then the low-confidence ones, pixiv + osu! first. Rerun it for a
    fresh queue once the model has been retrained; answers already given are kept and skipped.
 2. Rate on the phone. Answers wait on the phone while it is offline and are sent when it can.
 3. Back at the PC: `.venv-gpu\Scripts\python.exe deploy\manneko\train_import.py` (`--dry-run`

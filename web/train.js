@@ -105,7 +105,9 @@ function tallies() {
   const count = (items) => items.filter((i) => isDone(i.key)).length;
   const kept = Object.values({ ...serverDone, ...state.answered }).filter((a) => a === "good" || a?.rating === "good").length;
   $("q-tally").textContent = `${count(pack.items).toLocaleString()} of ${pack.items.length.toLocaleString()} rated · ${kept} kept · queue made ${pack.made}`;
-  $("a-tally").textContent = `${count(pack.angles).toLocaleString()} of ${pack.angles.length.toLocaleString()} reviewed`;
+  const random = pack.angles.filter((i) => i.mode === "random");
+  $("a-tally").textContent = `${count(pack.angles).toLocaleString()} of ${pack.angles.length.toLocaleString()} reviewed`
+    + (random.length ? ` · random ${count(random)} of ${random.length} (30 needed to promote a pixiv + osu! model)` : "");
 }
 
 const preloaded = new Map();
@@ -391,7 +393,9 @@ function renderAngles() {
   }
   layoutAngles();
   $("a-badge").hidden = false;
-  $("a-badge").textContent = `${SOURCES[item.origin] || item.origin}` + (item.reasons?.length ? ` · ${item.reasons[0]}` : "");
+  $("a-badge").textContent = `${SOURCES[item.origin] || item.origin}`
+    + (item.mode === "random" ? " · Random (test set)" : item.reasons?.length ? ` · ${item.reasons[0]}` : "");
+  $("a-badge").classList.toggle("random", item.mode === "random");
   sourceLink($("a-source"), item);
   $("a-meta").textContent = meta(item);
   $("a-toggle").textContent = headShown ? "Hide head" : "Show head";

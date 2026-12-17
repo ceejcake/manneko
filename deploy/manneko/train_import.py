@@ -7,7 +7,8 @@ not imported yet (dist/manneko-train/imported.txt) and writes, per face, the lat
                     records the local Keep / skip page writes. Retrain the quality model afterwards
                     (the keep-skip-all page does it by itself after 25 ratings, or run
                     `hq quality ... --also ...` by hand).
-  * Angles       -> <labels>/labels.jsonl as a "clear" review (the pose checker's Review mode),
+  * Angles       -> <labels>/labels.jsonl as a "clear" review (the pose checker's Review mode), or
+                    "random" (its Random mode: hq round's test set) for random-queue faces,
                     with the image copied into <labels>/images/ like the checker does.
     Angle skips  -> <labels>/skipped.jsonl.
 
@@ -132,6 +133,8 @@ def main() -> None:
         name, _, local = key.partition(":")
         lib, item = libs.get(name), items.get(key)
         ref = lib.refs._by_key.get(local) if lib else None
+        if lib and not ref and item and item.get("mode") == "random":   # random faces may lie outside the library
+            ref = {"id": item["id"], "file": item["file"], "bbox": item["bbox"], **item["pose"]}
         if not ref or not item or not app.same_face(item.get("bbox"), ref.get("bbox")):
             counts["left out"] += 1
             continue
@@ -144,8 +147,10 @@ def main() -> None:
             continue
         if t != "a":
             continue
-        source = {"key": local, "id": ref["id"], "face": int(local.split("_")[1]), "mode": "clear",
-                  "via": "phone", "reasons": ["Low pose confidence", *(item.get("reasons") or [])],
+        mode = item.get("mode") or "clear"   # random: hq round's test set, never trained on
+        source = {"key": local, "id": ref["id"], "face": int(local.split("_")[1]), "mode": mode,
+                  "via": "phone", "reasons": (["Low pose confidence"] if mode == "clear" else [])
+                  + list(item.get("reasons") or []),
                   "baseline": {k: ref[k] for k in AXES}, "confidence": ref.get("confidence"),
                   "detail": ref.get("detail")}
         if a.get("skip"):
