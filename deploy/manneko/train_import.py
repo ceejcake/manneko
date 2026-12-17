@@ -122,6 +122,8 @@ def main() -> None:
 
     items = pack_items()
     libs = {lib.name: lib for lib in train_pack.libraries()}
+    for lib in libs.values():
+        lib.refs.refs()   # loads the faces (_by_key is filled lazily)
     out: dict[Path, list[dict]] = {}
     counts = {"good": 0, "poor": 0, "angle": 0, "skip": 0, "left out": 0}
     for (t, key), a in latest.items():
