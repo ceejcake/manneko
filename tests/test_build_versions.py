@@ -71,7 +71,7 @@ class BuildVersionTest(unittest.TestCase):
 
     def test_the_shipped_registry_matches_the_published_pose_results(self):
         saved = json.loads(build.VERSIONS.read_text(encoding="utf8"))
-        self.assertEqual([e["version"] for e in saved["pose model"]], [1])
+        self.assertEqual([e["version"] for e in saved["pose model"]], [1, 2])
         self.assertEqual([e["version"] for e in saved["quality filter"]], [1, 2])
 
 

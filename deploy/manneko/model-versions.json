@@ -5,6 +5,13 @@
       "published": "2026-12-12",
       "final_csv_sha256": "2b4592c6e4b64600dc929cc1fd571b882c537f96178e2e3f1407603f5f1bf1a0",
       "note": "pose_net.pt of 2026-12-12: the results the site launched with (same as the 2026-12-12 portable export)"
+    },
+    {
+      "version": 2,
+      "published": "2026-12-16",
+      "final_csv_sha256": "2b4592c6e4b64600dc929cc1fd571b882c537f96178e2e3f1407603f5f1bf1a0",
+      "pose_table_sha256": "a92204515471c865b02e91283b3cb7c5d3ae7f30d704fdff2b6e5d792a6138fb",
+      "note": "pose_net_hq of the 2026-12-16 joint round (pixiv + osu! and Danbooru labels), fused with the landmark solver; the site's first angles from it"
     }
   ],
   "quality filter": [
