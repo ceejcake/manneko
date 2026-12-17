@@ -613,37 +613,44 @@ def _errors(pn, model, device, title, crops, items):
     return pn.report(title, pn.matrix_to_angles_np(rots), items)
 
 
-def score_models(names, data, labels, split, device=None):
-    """Mean network (not fused) rotation error, degrees, of each model on the HQ held-out
-    unsure labels and HQ random labels; the numbers scored; Danbooru random-queue means
-    (information only, None without crops)."""
+def score_models(names, libs, device=None):
+    """Mean network (not fused) rotation error, degrees, of each model on the held-out unsure
+    labels and the random labels, pooled over libs = [(name, data, labels, split)]; the
+    numbers scored; per-library means; Danbooru random-queue means (information only, when
+    Danbooru is not one of libs, None without crops)."""
     import torch
     from manneko.pose import pose_net as pn
-    rows = read_labels(labels)
-    sets = _label_sets(rows, split, data)
-    picked = {}
-    for which, key in (("heldout", "unsure"), ("random", "random")):
-        crops, kept = label_crops(rows, sets[which], data)
-        picked[key] = (crops, [{"truth": [r["label"][a] for a in pn.AXES]} for r in kept])
-    dan = _danbooru_random()
+    picked = {}   # (lib, key) -> (crops, items)
+    for lib, data, labels, split in libs:
+        rows = read_labels(labels)
+        sets = _label_sets(rows, split, data)
+        for which, key in (("heldout", "unsure"), ("random", "random")):
+            crops, kept = label_crops(rows, sets[which], data)
+            picked[lib, key] = (crops, [{"truth": [r["label"][a] for a in pn.AXES]} for r in kept])
+    dan = _danbooru_random() if len(libs) == 1 else None
     device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-    scores, dan_scores = {}, ({} if dan is not None else None)
+    scores, per_lib, dan_scores = {}, {}, ({} if dan is not None else None)
     for name in names:
         print(f"{name}:", flush=True)
         model = pn.load_model(name, device)
-        scores[name] = {}
-        for key, (crops, items) in picked.items():
-            geo = _errors(pn, model, device, f"HQ {key}", crops, items)
-            scores[name][key] = None if geo is None else float(geo.mean())
+        errs = {"unsure": [], "random": []}
+        for (lib, key), (crops, items) in picked.items():
+            geo = _errors(pn, model, device, f"{lib} {key}", crops, items)
+            if geo is not None:
+                errs[key].append(geo)
+                per_lib.setdefault(name, {})[f"{lib} {key}"] = float(geo.mean())
+        scores[name] = {k: (float(np.concatenate(v).mean()) if v else None) for k, v in errs.items()}
         if dan is not None:
             dan_scores[name] = float(_errors(pn, model, device, "Danbooru random", *dan).mean())
         del model
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
-    n = {"heldout": len(picked["unsure"][1]), "random": len(picked["random"][1])}
+    n = {"heldout": sum(len(v[1]) for (_, k), v in picked.items() if k == "unsure"),
+         "random": sum(len(v[1]) for (_, k), v in picked.items() if k == "random")}
+    n["by_library"] = {f"{lib} {key}": len(v[1]) for (lib, key), v in picked.items()}
     if dan is not None:
         dan_scores["n"] = len(dan[1])
-    return scores, n, dan_scores
+    return scores, n, dan_scores, per_lib
 
 
 def base_checkpoint():
@@ -665,23 +672,35 @@ def _fmt(v):
     return "-" if v is None else f"{v:5.1f}"
 
 
-def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
+def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False, also=()):
     """One round: split new labels, cut crops, train a candidate from the current HQ
     model, score both, promote past the gate. Returns the round entry, or None when
-    nothing was trained."""
+    nothing was trained. also = more (data, labels) libraries whose labels are trained on
+    and scored with the HQ ones, pooled (each keeps its own <labels>/split.json); a promoted
+    model then predicts every library's angles."""
     import datetime
     from manneko.pose import pose_net as pn
     data, labels = Path(data).resolve(), Path(labels).resolve()
-    split_path = labels / "split.json"
-    split = load_split(split_path)
-    rows = read_labels(labels)
-    before = len(split.get("assigned", {}))
-    assign_splits(rows, label_hashes(rows, labels, split.get("assigned", {})), split)
-    if len(split["assigned"]) != before:
-        save_split(split_path, split)
-    counts = {k: len(v) for k, v in _label_sets(rows, split, data).items()}
-    print(f"round: labels train {counts['train']}, held-out unsure {counts['heldout']}, "
-          f"random {counts['random']}", flush=True)
+    libs = []
+    for d, l in [(data, labels), *[(Path(d).resolve(), Path(l).resolve()) for d, l in also]]:
+        name = "HQ" if l == labels else ("Danbooru" if l.name == "labels" else l.name)
+        sp_path = l / "split.json"
+        sp = load_split(sp_path)
+        rows = read_labels(l)
+        before = len(sp.get("assigned", {}))
+        assign_splits(rows, label_hashes(rows, l, sp.get("assigned", {})), sp)
+        if len(sp["assigned"]) != before:
+            save_split(sp_path, sp)
+        libs.append((name, d, l, sp))
+    split_path, split = labels / "split.json", libs[0][3]
+    per = {name: {k: len(v) for k, v in _label_sets(read_labels(l), sp, d).items()} for name, d, l, sp in libs}
+    counts = {k: sum(c[k] for c in per.values()) for k in ("train", "heldout", "random")}
+    for name, c in per.items():
+        print(f"round: {name} labels train {c['train']}, held-out unsure {c['heldout']}, random {c['random']}",
+              flush=True)
+    if len(libs) > 1:
+        print(f"round: pooled train {counts['train']}, held-out unsure {counts['heldout']}, "
+              f"random {counts['random']}", flush=True)
     missing = []
     if not counts["train"]:
         missing.append("no train-split labels to learn from")
@@ -696,8 +715,9 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
         if not force_train:
             print("round: nothing trained (--force-train trains and reports anyway)", flush=True)
             return None
-    _run_step("pose_data labels", ["-m", "manneko.pose.pose_data", "labels",
-                                   "--data", data, "--labels", labels], tag="round")
+    for name, d, l, _ in libs:
+        _run_step(f"pose_data labels ({name})", ["-m", "manneko.pose.pose_data", "labels",
+                                                 "--data", d, "--labels", l], tag="round")
     base, base_path = base_checkpoint()
     if not base_path.exists():
         raise SystemExit(f"round: base checkpoint {base_path} missing")
@@ -706,19 +726,30 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
     cand_path = pn.OUT / f"{CANDIDATE}.pt"
     # last round's candidate must not be scored if this train step saves nothing
     cand_path.unlink(missing_ok=True)
+    extra = [x for _, d, l, _ in libs[1:] for x in ("--also-labels", f"{d}={l}")]
     _run_step("train candidate", [
         "-m", "manneko.pose.pose_net", "train", "--data", data, "--labels", labels,
         "--split", split_path, "--init", base_path, "--name", CANDIDATE,
-        "--steps", steps, "--pseudo-axes", axes], tag="round")
+        "--steps", steps, "--pseudo-axes", axes, *extra], tag="round")
     if not cand_path.exists():
         raise SystemExit(f"round: training left no {cand_path}")
-    scores, n, dan = score_models([base, CANDIDATE], data, labels, split)
+    scores, n, dan, per_lib = score_models([base, CANDIDATE], [(name, d, l, sp) for name, d, l, sp in libs])
     cur, cand = scores[base], scores[CANDIDATE]
     promoted, reason = gate(cur, cand, n["heldout"], n["random"])
+    # Pooled, one library's loss can hide behind another's gain: no library's random set (the
+    # unbiased one) may get worse by more than the slack the pooled check allows.
+    for key, before in sorted(per_lib.get(base, {}).items()):
+        after = per_lib.get(CANDIDATE, {}).get(key)
+        if promoted and len(libs) > 1 and key.endswith(" random") and after is not None \
+                and after - before > RANDOM_SLACK:
+            promoted, reason = False, f"{key} set worse by {after - before:.1f} deg"
     print(f"\nround: network rotation error, mean deg   {base:>14s}  candidate")
-    print(f"  HQ held-out unsure (n={n['heldout']:3d})            {_fmt(cur['unsure']):>14s}  "
+    for key in sorted(per_lib.get(base, {})):
+        print(f"  {key:<26s}(n={n['by_library'][key]:3d})  {_fmt(per_lib[base][key]):>14s}  "
+              f"{_fmt(per_lib.get(CANDIDATE, {}).get(key))}")
+    print(f"  {'held-out unsure, pooled':<26s}(n={n['heldout']:3d})  {_fmt(cur['unsure']):>14s}  "
           f"{_fmt(cand['unsure'])}")
-    print(f"  HQ random          (n={n['random']:3d})            {_fmt(cur['random']):>14s}  "
+    print(f"  {'random, pooled':<26s}(n={n['random']:3d})  {_fmt(cur['random']):>14s}  "
           f"{_fmt(cand['random'])}")
     if dan is not None:
         print(f"  Danbooru random    (n={dan['n']:3d}, info)      {_fmt(dan[base]):>14s}  "
@@ -726,7 +757,8 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
     print(f"round: {'PROMOTED' if promoted else 'not promoted'}: {reason}", flush=True)
     entry = {"date": datetime.date.today().isoformat(),
              "counts": {"train": counts["train"], "heldout": n["heldout"], "random": n["random"]},
-             "scores": {"current": cur, "candidate": cand,
+             "libraries": {name: str(l) for name, _, l, _ in libs},
+             "scores": {"current": cur, "candidate": cand, "by_library": per_lib,
                         "danbooru_random": None if dan is None else {
                             "current": dan[base], "candidate": dan[CANDIDATE], "n": dan["n"]}},
              "base": base, "promoted": promoted, "reason": reason}
@@ -739,9 +771,10 @@ def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False):
     split.setdefault("rounds", []).append(entry)
     save_split(split_path, split)
     if promoted:
-        _run_step("pose_net predict", ["-m", "manneko.pose.pose_net", "predict",
-                                       "--data", data, "--name", PROMOTED], tag="round")
-        _run_step("fuse_pose", ["-m", "manneko.pose.fuse_pose", "--data", data], tag="round")
+        for name, d, _, _ in libs:
+            _run_step(f"pose_net predict ({name})", ["-m", "manneko.pose.pose_net", "predict",
+                                                    "--data", d, "--name", PROMOTED], tag="round")
+            _run_step(f"fuse_pose ({name})", ["-m", "manneko.pose.fuse_pose", "--data", d], tag="round")
     return entry
 
 
@@ -813,7 +846,11 @@ def main(argv=None):
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--force-train", action="store_true",
                    help="train and report even with too few labels to promote")
-    p.set_defaults(fn=lambda a: run_round(a.data, a.labels, a.steps, a.force_train))
+    p.add_argument("--also", action="append", default=[], metavar="DATA=LABELS",
+                   help="another library to train on and score with the HQ labels, pooled (repeatable), "
+                        "e.g. the Danbooru data folder and its labels folder")
+    p.set_defaults(fn=lambda a: run_round(a.data, a.labels, a.steps, a.force_train,
+                                          [tuple(x.split("=", 1)) for x in a.also]))
     args = ap.parse_args(argv)
     args.fn(args)
 

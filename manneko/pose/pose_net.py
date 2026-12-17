@@ -416,22 +416,54 @@ def human_weight(row: dict) -> float:
     return 0.5 if c is None else float(c) / 10
 
 
-def load_human_train(split: dict) -> dict | None:
-    """Crops, rotations and weights of the train-split human labels, or None if there are none."""
-    rows = read_label_rows()
-    train = human_rows(rows, split, DATA / "images", "train")
+def human_libraries(split: dict, also=()) -> list[tuple[Path, Path, dict, list[dict]]]:
+    """(data, labels, split, label rows) of the library being trained plus each --also-labels
+    library (its split is <labels>/split.json)."""
+    from manneko.pipeline.hq import load_split
+    libs = [(Path(DATA), Path(LABELS), split, read_label_rows())]
+    for data, labels in also:
+        rows = read_label_rows(labels)
+        libs.append((Path(data), Path(labels), load_split(Path(labels) / "split.json"), rows))
+    return libs
+
+
+def merged_held(libs) -> np.ndarray:
+    """dHashes of every held-out or random label image in any of the libraries: a picture of
+    one library's test image in another must not be trained on either."""
+    return np.unique(np.concatenate([held_hashes(sp, rows) for _, _, sp, rows in libs] or
+                                    [np.zeros(0, np.uint64)])).astype(np.uint64)
+
+
+def load_human_train(split: dict, also=()) -> dict | None:
+    """Crops, rotations and weights of the train-split human labels of every library given, or
+    None if there are none."""
+    libs = human_libraries(split, also)
+    held = merged_held(libs)
+    parts = []
+    for data, labels, sp, rows in libs:
+        part = _human_train_one(data, labels, sp, rows, held)
+        if part is not None:
+            print(f"human labels from {labels}: {len(part['rots'])}", flush=True)
+            parts.append(part)
+    if not parts:
+        return None
+    return {k: np.concatenate([p[k] for p in parts]) for k in ("crops", "rots", "weights")}
+
+
+def _human_train_one(data, labels, split, rows, held) -> dict | None:
+    train = human_rows(rows, split, Path(data) / "images", "train")
     # A near-duplicate of a test image must not be learned from: drop train labels whose
-    # image is within SPLIT_DIST of a held-out or random label image.
+    # image is within SPLIT_DIST of a held-out or random label image (of any library).
     assigned = split.get("assigned", {})
     own = np.array([assigned[r["sha1"]]["hash"] for r in train], np.uint64)
-    near = near_hashes(own, held_hashes(split, rows))
+    near = near_hashes(own, held)
     if near.any():
         print(f"human labels: {int(near.sum())} train labels near a held-out/random image left out", flush=True)
     train = [r for r, n in zip(train, near) if not n]
     if not train:
         return None
-    crops = np.load(DATA / "crops/labels.npy", mmap_mode="r")
-    index_path = DATA / "crops/labels_index.json"
+    crops = np.load(Path(data) / "crops/labels.npy", mmap_mode="r")
+    index_path = Path(data) / "crops/labels_index.json"
     index = json.loads(index_path.read_text(encoding="utf8")) if index_path.exists() else None
     pos = {id(r): i for i, r in enumerate(rows)}
     keep, uncut, blank = [], 0, 0
@@ -462,8 +494,8 @@ def read_dhashes(path: Path) -> dict[str, int]:
         return {r["id"]: int(r["dhash"]) for r in csv.DictReader(fh) if r.get("dhash")}
 
 
-def read_label_rows() -> list[dict]:
-    path = LABELS / "labels.jsonl"
+def read_label_rows(labels=None) -> list[dict]:
+    path = Path(labels or LABELS) / "labels.jsonl"
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
@@ -706,12 +738,17 @@ def train(args) -> None:
     if args.split is not None:
         from manneko.pipeline.hq import load_split
         split = load_split(args.split)
-        # Pictures near a held-out or random label image stay out of the pseudo-labels too.
-        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), split, rows=read_label_rows())
+        also = [tuple(Path(x) for x in pair.split("=", 1)) for pair in args.also_labels]
+        # Pictures near a held-out or random label image (of any library) stay out of the
+        # pseudo-labels too.
+        libs = human_libraries(split, also)
+        merged = {"assigned": {k: v for _, _, sp, _ in libs for k, v in sp.get("assigned", {}).items()}}
+        near = near_held_out(real["stems"], read_dhashes(DATA / "sources.csv"), merged,
+                             rows=[r for *_, rows in libs for r in rows])
         real["blocked"] = real["blocked"] | near
         print(f"split {args.split}: {int(near.sum()):,} library faces near held-out label images blocked",
               flush=True)
-        human = load_human_train(split) if args.n_human > 0 else None
+        human = load_human_train(split, also) if args.n_human > 0 else None
         if human is None:
             print("no train-split human labels: training without the human stream", flush=True)
         else:
@@ -848,6 +885,9 @@ def main() -> None:
     ap.add_argument("--split", type=Path,
                     help="split.json: train on the train-split human labels and keep pictures near held-out "
                          "label images out of the pseudo-labels (HQ branch)")
+    ap.add_argument("--also-labels", action="append", default=[], metavar="DATA=LABELS",
+                    help="with --split: also learn from this library's train-split labels (its split is "
+                         "LABELS/split.json, its crops DATA/crops/labels.npy); repeatable")
     ap.add_argument("--n-human", type=int, default=4, help="with --split: human labels per step")
     ap.add_argument("--human-weight", type=float, default=2.0, help="with --split: human loss weight")
     args = ap.parse_args()

@@ -122,18 +122,18 @@ function progressNotes() {
       ? `<b>Good place to stop:</b> ${n} new ratings. Import and retrain the quality model on the PC, then make a new queue: these faces were picked from the old scores.`
       : `Quality retrain worth it after <b>${need}</b> new ratings: <b>${n}</b> so far.`;
   }
-  const a = $("a-progress"), hq = prog.hq;
+  const a = $("a-progress"), hq = prog.pose || prog.hq;
   if (!hq) return void (a.hidden = true);
   const labeled = new Set(hq.labeled);
   const have = { ...hq.base };
-  for (const i of pack.angles) if (i.lib === "hq" && i.split && !labeled.has(i.key) && savedAngle(i.key)) have[i.split] = (have[i.split] || 0) + 1;
+  for (const i of pack.angles) if (i.split && !labeled.has(i.key) && savedAngle(i.key)) have[i.split] = (have[i.split] || 0) + 1;
   const parts = Object.entries(hq.needs).map(([k, need]) =>
     `${k === "heldout" ? "held-out" : k} <b>${Math.min(have[k] || 0, 999)}/${need}</b>${(have[k] || 0) >= need ? " ✓" : ""}`);
   const done = Object.entries(hq.needs).every(([k, need]) => (have[k] || 0) >= need);
   a.classList.toggle("stop", done);
   a.innerHTML = done
-    ? `<b>Good place to stop:</b> enough for a pixiv + osu! retrain (${parts.join(" · ")}). Import and run hq round on the PC; more labels can wait for the next queue.`
-    : `Next pixiv + osu! retrain${hq.rounds ? ` (round ${hq.rounds + 1})` : ""} at ${parts.join(" · ")}`
+    ? `<b>Good place to stop:</b> enough for a pose retrain (${parts.join(" · ")}). Import and run hq round --also (Danbooru) on the PC; more labels can wait for the next queue.`
+    : `Next pose retrain${hq.rounds ? ` (round ${hq.rounds + 1})` : ""} at ${parts.join(" · ")}`
       + ("train" in hq.needs ? "." : ` (training labels: ${have.train || 0}).`);
 }
 
@@ -144,7 +144,7 @@ function tallies() {
   $("q-tally").textContent = `${count(pack.items).toLocaleString()} of ${pack.items.length.toLocaleString()} rated · ${kept} kept · queue made ${pack.made}`;
   const random = pack.angles.filter((i) => i.mode === "random");
   $("a-tally").textContent = `${count(pack.angles).toLocaleString()} of ${pack.angles.length.toLocaleString()} reviewed`
-    + (random.length ? ` · random ${count(random)} of ${random.length} (30 needed to promote a pixiv + osu! model)` : "");
+    + (random.length ? ` · random ${count(random)} of ${random.length} (test set, never trained on)` : "");
 }
 
 const preloaded = new Map();

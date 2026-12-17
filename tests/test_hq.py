@@ -651,9 +651,9 @@ class RoundTest(unittest.TestCase):
         self._enough_labels()
         torch.save({"model": {}, "args": {"pseudo_axes": "all"}}, self.models / "pose_net.pt")
         cand = self.models / "pose_net_hq_candidate.pt"
-        scored = {"heldout": 25, "random": 40}
+        scored = {"heldout": 25, "random": 40, "by_library": {}}
         better = ({"pose_net": {"unsure": 20.0, "random": 10.0},
-                   "pose_net_hq_candidate": {"unsure": 15.0, "random": 10.5}}, scored, None)
+                   "pose_net_hq_candidate": {"unsure": 15.0, "random": 10.5}}, scored, None, {})
         with mock.patch.object(self.hq, "score_models", return_value=better) as sm:
             entry, step, run, _ = self._round(
                 candidate={"model": {"w": 1}, "args": {"pseudo_axes": "all"}})
@@ -685,7 +685,7 @@ class RoundTest(unittest.TestCase):
 
         # second round: the promoted branch is now the base; a worse candidate is kept out
         worse = ({"pose_net_hq": {"unsure": 15.0, "random": 10.5},
-                  "pose_net_hq_candidate": {"unsure": 14.0, "random": 12.0}}, scored, None)
+                  "pose_net_hq_candidate": {"unsure": 14.0, "random": 12.0}}, scored, None, {})
         before = promoted.read_bytes()
         with mock.patch.object(self.hq, "score_models", return_value=worse):
             entry, step, run, _ = self._round(
@@ -699,6 +699,48 @@ class RoundTest(unittest.TestCase):
         split = self.hq.load_split(self.labels / "split.json")
         self.assertEqual([r["promoted"] for r in split["rounds"]], [True, False])
         self.assertEqual(split["rounds"][1]["base"], "pose_net_hq")
+
+    def test_round_also_library_trains_and_predicts_both(self):
+        import torch
+        self._enough_labels()
+        torch.save({"model": {}, "args": {"pseudo_axes": "yr"}}, self.models / "pose_net.pt")
+        other_data, other_labels = self.data.parent / "dan_data", self.data.parent / "dan_labels"
+        (other_data / "images").mkdir(parents=True)
+        other_labels.mkdir()
+        write_labels(other_labels, [])
+        scored = {"heldout": 25, "random": 40, "by_library": {}}
+        better = ({"pose_net": {"unsure": 20.0, "random": 10.0},
+                   "pose_net_hq_candidate": {"unsure": 15.0, "random": 10.0}}, scored, None, {})
+        with mock.patch.object(self.hq, "score_models", return_value=better) as sm:
+            entry, step, run, _ = self._round(candidate={"model": {"w": 1}, "args": {"pseudo_axes": "yr"}},
+                                              also=[(other_data, other_labels)])
+        self.assertTrue(entry["promoted"])
+        self.assertEqual([lib[0] for lib in sm.call_args.args[1]], ["HQ", "dan_labels"])
+        flat = [list(map(str, c.args[1])) for c in step.call_args_list]
+        train = [f for f in flat if "train" in f][0]
+        self.assertEqual(train[train.index("--also-labels") + 1], f"{other_data.resolve()}={other_labels.resolve()}")
+        self.assertEqual(sum("labels" in f and "manneko.pose.pose_data" in f for f in flat), 2)
+        predicted = [f[f.index("--data") + 1] for f in flat if "predict" in f]
+        self.assertEqual(predicted, [str(self.data.resolve()), str(other_data.resolve())])
+
+    def test_round_also_library_random_loss_blocks(self):
+        import torch
+        self._enough_labels()
+        torch.save({"model": {}, "args": {"pseudo_axes": "yr"}}, self.models / "pose_net.pt")
+        other_data, other_labels = self.data.parent / "dan_data", self.data.parent / "dan_labels"
+        (other_data / "images").mkdir(parents=True)
+        other_labels.mkdir()
+        write_labels(other_labels, [])
+        scored = {"heldout": 25, "random": 40, "by_library": {"HQ random": 20, "dan_labels random": 20}}
+        pooled_win = ({"pose_net": {"unsure": 20.0, "random": 10.0},
+                       "pose_net_hq_candidate": {"unsure": 15.0, "random": 9.0}}, scored, None,
+                      {"pose_net": {"HQ random": 8.0, "dan_labels random": 12.0},
+                       "pose_net_hq_candidate": {"HQ random": 9.5, "dan_labels random": 8.5}})
+        with mock.patch.object(self.hq, "score_models", return_value=pooled_win):
+            entry, *_ = self._round(candidate={"model": {"w": 1}, "args": {"pseudo_axes": "yr"}},
+                                    also=[(other_data, other_labels)])
+        self.assertFalse(entry["promoted"])
+        self.assertEqual(entry["reason"], "HQ random set worse by 1.5 deg")
 
     def test_round_stale_candidate_not_scored(self):
         import torch
@@ -751,9 +793,10 @@ class RoundTest(unittest.TestCase):
         with mock.patch.object(self.pn, "load_model", return_value=Ahead()), \
                 mock.patch.object(self.hq, "_danbooru_random", return_value=None), \
                 contextlib.redirect_stdout(io.StringIO()):
-            scores, n, dan = self.hq.score_models(["m"], self.data, self.labels, split,
-                                                  device="cpu")
-        self.assertEqual(n, {"heldout": 2, "random": 1})
+            scores, n, dan, per_lib = self.hq.score_models(["m"], [("HQ", self.data, self.labels, split)],
+                                                           device="cpu")
+        self.assertEqual((n["heldout"], n["random"]), (2, 1))
+        self.assertAlmostEqual(per_lib["m"]["HQ unsure"], 35.0, places=3)
         self.assertAlmostEqual(scores["m"]["unsure"], 35.0, places=3)
         self.assertAlmostEqual(scores["m"]["random"], 10.0, places=3)
         self.assertIsNone(dan)

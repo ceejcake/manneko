@@ -43,7 +43,7 @@ LIBRARIES = [
     ("danbooru", r"C:\Users\ceejc\manneko-hq\data", r"C:\Users\ceejc\manneko\labels"),
     ("twitter", r"C:\Users\ceejc\manneko\data_twitter", r"C:\Users\ceejc\manneko\labels_twitter"),
 ]
-ANGLE_LIBRARIES = ("hq", "danbooru")
+ANGLE_LIBRARIES = ("danbooru", "hq")   # queue order: pixiv + osu! has diminishing returns (2026-12-16)
 
 CROP_MARGIN = 1.8    # crop side = this x the face box's long side, centred on the box
 CROP_MAX = 640       # px; smaller faces stay at their own size (the phone scales them up)
@@ -101,13 +101,15 @@ def pick_quality(libs, n: int) -> list[dict]:
              "characters": it["characters"], "edge": it["edge"]} for it in items]
 
 
-RANDOM_LIBRARIES = ("hq",)   # where the pose round lacks random (test-set) labels
+RANDOM_LIBRARIES = ("danbooru",)   # random (test-set) faces asked first, from these libraries
+# The pose round trains on and scores these libraries' labels together (hq round --also).
+POSE_LIBRARIES = ("hq", "danbooru")
 
 
 def pick_angles(libs, n: int, n_random: int = 0) -> list[dict]:
     """Angle faces: first n_random from the random queue (the pose checker's fixed shuffle: an
     unbiased test set that hq round needs 30 of to promote a model, never trained on), then n
-    low-confidence ("clear") faces, pixiv + osu! before Danbooru (hq round learns from those)."""
+    low-confidence ("clear") faces in ANGLE_LIBRARIES order (hq round --also learns from both)."""
     from manneko import app
     pose_libs = [lib for lib in libs if lib.name in ANGLE_LIBRARIES]
 
@@ -206,9 +208,10 @@ ROUND_NEEDS = {"random": 30, "heldout": 20}
 # step in training labels, and the test sets must grow with the new hard faces the new model
 # finds, or the gate keeps scoring on the old ones).
 NEXT_ROUND_MORE = {"train": 60, "heldout": 15, "random": 10}
-# Libraries whose faces start from v4 rather than their own (fused) angles. pixiv + osu! has its
-# own fine-tuned model since the 2026-12-16 round (held-out 8.1 deg vs v4 8.6, none off by 30).
-V4_LIBRARIES = ("danbooru",)
+# Libraries whose faces start from v4 rather than their own (fused) angles. None since the
+# 2026-12-16 joint round: its model beats v4 on both libraries' test labels (Danbooru held-out
+# 14.7 deg vs v4 17.7, random 9.7 vs 9.9; pixiv + osu! held-out 7.8 vs 8.1).
+V4_LIBRARIES = ()
 QUALITY_RETRAIN_AFTER = 100
 
 
@@ -228,11 +231,6 @@ def round_progress(lib, items) -> dict:
         if key and r.get("sha1") in assigned:
             latest[key] = assigned[r["sha1"]]["split"]
     base = {kind: sum(v == kind for v in latest.values()) for kind in ("train", "heldout", "random")}
-    rounds = hq.load_split(lib.labels / "split.json").get("rounds") or []
-    needs = dict(ROUND_NEEDS)
-    if rounds:   # the minimum is met already: stop when the labels have grown enough since then
-        last = rounds[-1]["counts"]
-        needs = {k: max(ROUND_NEEDS.get(k, 0), last.get(k, 0) + more) for k, more in NEXT_ROUND_MORE.items()}
     for item in items:
         path = lib.refs._image_path(item["id"], item.get("file") or "")
         data = path.read_bytes() if path else None
@@ -248,16 +246,36 @@ def round_progress(lib, items) -> dict:
                     kind = "heldout" if want[0] == "heldout" else "train"
             assigned[sha] = {"hash": h, "split": kind or ("heldout" if int(sha[:8], 16) % 5 == 0 else "train")}
         item["split"] = assigned[sha]["split"]
-    return {"base": base, "labeled": sorted(f"{lib.name}:{k}" for k in latest), "needs": needs,
-            "rounds": len(rounds)}
+    return {"base": base, "labeled": sorted(f"{lib.name}:{k}" for k in latest)}
+
+
+def pose_progress(by_name, items) -> dict:
+    """round_progress over POSE_LIBRARIES, pooled the way hq round pools them; the stop point
+    comes from the last round (kept in the pixiv + osu! split.json)."""
+    from manneko.pipeline import hq
+    out = {"base": {"train": 0, "heldout": 0, "random": 0}, "labeled": []}
+    for name in POSE_LIBRARIES:
+        part = round_progress(by_name[name], [i for i in items if i["lib"] == name])
+        out["labeled"] += part["labeled"]
+        for k, v in part["base"].items():
+            out["base"][k] += v
+    rounds = hq.load_split(by_name["hq"].labels / "split.json").get("rounds") or []
+    needs = dict(ROUND_NEEDS)
+    if rounds:   # the minimum is met already: stop when the labels have grown enough since then
+        last = rounds[-1]["counts"]
+        if "libraries" not in rounds[-1]:   # the last round was pixiv + osu! only: start over
+            last = {}
+        needs = {k: max(ROUND_NEEDS.get(k, 0), last.get(k, 0) + more) for k, more in NEXT_ROUND_MORE.items()}
+    out.update(needs=needs, rounds=len(rounds))
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quality", type=int, default=1200, help="Keep / skip faces to queue")
     ap.add_argument("--angles", type=int, default=400, help="low-confidence faces to queue for angle review")
-    ap.add_argument("--random", type=int, default=40,
-                    help="random-queue (test set) pixiv + osu! faces, asked first")
+    ap.add_argument("--random", type=int, default=15,
+                    help="random-queue (test set) faces of RANDOM_LIBRARIES, asked first")
     ap.add_argument("--dry-run", action="store_true", help="make the files; upload nothing")
     ap.add_argument("--angles-only", action="store_true",
                     help="keep the current queue's Keep / skip faces as they are; pick the angle faces again")
@@ -310,11 +328,10 @@ def main() -> None:
     print(f"Images for {len(items)} faces in {img_dir} ({len(made) - len(items)} left out: face gone)", flush=True)
 
     progress = {"quality": {"retrain_after": QUALITY_RETRAIN_AFTER}}
-    for name in RANDOM_LIBRARIES:
-        mine = [i for i in items if i["t"] == "a" and i["lib"] == name]
-        progress[name] = round_progress(by_name[name], mine)
-        print(f"{name} round so far: {progress[name]['base']} (needs {ROUND_NEEDS}); queued faces by split: "
-              f"{dict(__import__('collections').Counter(i.get('split') for i in mine))}", flush=True)
+    mine = [i for i in items if i["t"] == "a" and i["lib"] in POSE_LIBRARIES]
+    progress["pose"] = pose_progress(by_name, mine)
+    print(f"pose round so far: {progress['pose']['base']} (stop at {progress['pose']['needs']}); queued "
+          f"faces by split: {dict(__import__('collections').Counter(i.get('split') for i in mine))}", flush=True)
     pack = {"made": time.strftime("%Y-%m-%d %H:%M"), "made_ns": time.time_ns(), "progress": progress,
             "items": [i for i in items if i["t"] == "q"], "angles": [i for i in items if i["t"] == "a"]}
     (OUT / "pack.json").write_text(json.dumps(pack, separators=(",", ":")), encoding="utf8")
