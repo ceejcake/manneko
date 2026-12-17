@@ -93,10 +93,14 @@ see crops as drawn and to match roll within the Roll ± tolerance. Straightening
 not part of the estimate. The checkbox or the viewer's
 Straighten button turns grid crops and the viewer's image until the head sits upright. The
 quarter-turn buttons show the picture unstraightened. Stored angles, matching and "Ignore roll" are
-unaffected. It is exact for front views; a head that is both turned and tilted cannot be levelled by
-turning the picture alone, so its pitch will look a little different from its listed angle. The tilt
-used is the eye line's angle on screen, or the head's vertical axis in near side views. Straightened
-crops are cached next to the plain ones in `data/thumbs` (name ends in `_t<degrees>`).
+unaffected. It is exact for front views, where a roll is a turn of the picture and levelling the eye
+line undoes it. A head turned to the side cannot be levelled by turning the picture alone: part of
+its roll leans it toward or away from the viewer. So the turn goes from the eye line's angle on
+screen for a front view down to only the roll's own part in the picture for a side view, and a
+side-turned head keeps some slant. Yaw and pitch are never turned away: a face with no roll is
+shown as drawn. The public site's grid crops are made straightened the same way
+(`deploy/manneko/build.py`). Straightened crops are cached next to the plain ones in `data/thumbs`
+(name ends in `_t<degrees>`).
 
 ### Human review
 

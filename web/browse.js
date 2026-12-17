@@ -222,13 +222,20 @@ function showEmptyLibrary(source) {
     <code>python -m manneko.pipeline.danbooru_pipeline select</code>`;
 }
 
-// How far a head is turned in the picture plane (degrees, clockwise): the tilt of its eye
-// line, or of its vertical axis in near side views where the eye line points at the viewer.
-// Undoing it sets the face upright without touching yaw or pitch.
+// How far to turn a picture back so its head sits upright (degrees, clockwise); head_tilt in
+// manneko/app.py is the same rule. A roll is a turn about the way the face points. Facing the
+// viewer, that is a turn of the picture and levelling the eye line undoes it exactly. Facing
+// away to the side, most of it leans the head toward or away from the viewer, which no turn of
+// the picture can undo. So this goes from the eye line's tilt (front view) to only the roll's
+// own part in the picture plane (side view), by how squarely the face meets the viewer. Yaw and
+// pitch never count: at roll 0 it is 0.
 function tiltDeg(r) {
   const R = r.R ?? anglesToR(r);
-  const eyeLine = Math.hypot(R[0][0], R[1][0]) > 0.2;
-  return (eyeLine ? Math.atan2(R[1][0], R[0][0]) : Math.atan2(-R[0][1], R[1][1])) * 180 / Math.PI;
+  const facing = R[2][2], roll = r.roll * Math.PI / 180;   // facing: 1 toward the viewer, 0 side-on
+  const alone = Math.atan2(2 * Math.sin(roll) * facing, 2 * Math.cos(roll) + (1 - Math.cos(roll)) * (1 - facing ** 2));
+  const eye = Math.atan2(R[1][0], R[0][0]);
+  const more = Math.atan2(Math.sin(eye - alone), Math.cos(eye - alone));
+  return (alone + Math.max(facing, 0) ** 2 * more) * 180 / Math.PI;
 }
 // Thumbnails are cut from the unmirrored image, so a mirrored entry's tilt is negated back.
 function thumbUrl(r) {

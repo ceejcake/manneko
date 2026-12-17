@@ -493,6 +493,24 @@ def valid_angles(angles):
         for k, limit in zip(AXES, (180, 90, 180)))
 
 
+def head_tilt(yaw: float, pitch: float, roll: float) -> float:
+    """How far to turn a picture back so its head sits upright (degrees, clockwise). The same
+    rule as tiltDeg in web/browse.js; face_crop(key, tilt) applies it.
+
+    A roll is a turn about the way the face points. Facing the viewer, that is a turn of the
+    picture and levelling the eye line undoes it exactly. Facing away to the side, most of it
+    leans the head toward or away from the viewer, which no turn of the picture can undo, and
+    the short eye line on screen says little. So the answer goes from the eye line's tilt for a
+    front view to only the roll's own part in the picture plane for a side view, by how squarely
+    the face meets the viewer. Yaw and pitch never count: at roll 0 the answer is 0."""
+    R = ep.angles_to_rotation(yaw, pitch, roll)
+    facing, r = R[2][2], math.radians(roll)   # facing: 1 toward the viewer, 0 side-on
+    alone = math.atan2(2 * math.sin(r) * facing, 2 * math.cos(r) + (1 - math.cos(r)) * (1 - facing ** 2))
+    eye = math.atan2(R[1][0], R[0][0])
+    more = math.atan2(math.sin(eye - alone), math.cos(eye - alone))
+    return math.degrees(alone + max(facing, 0.0) ** 2 * more)
+
+
 def same_face(a, b):
     if not a or not b or len(a) != 4 or len(b) != 4:
         return False

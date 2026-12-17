@@ -10,6 +10,30 @@ from deploy.manneko import build
 FILTER = {"trained": "2026-12-13", "labels": 910, "cutoff": 0.8, "min_head_px": 200}
 
 
+class ThumbTiltTest(unittest.TestCase):
+    """The site's grid crops are turned upright by the tilt of the angles the page shows."""
+
+    def test_front_views_get_their_roll_undone(self):
+        ref = {"yaw": 0, "pitch": 0, "roll": 25.4}
+        self.assertEqual(build.thumb_tilt(ref), 25)
+        self.assertEqual(build.thumb_tilt({"yaw": 0, "pitch": -40, "roll": 30}), 24)     # the eye line's tilt on screen
+        self.assertEqual(build.thumb_tilt({"yaw": 10, "pitch": 5, "roll": 2.4}), 0)      # under 3 degrees: left alone
+        self.assertEqual(build.thumb_tilt(ref, {"yaw": 0, "pitch": 0, "roll": -8}), -8)  # a hand-corrected pose wins
+
+    def test_yaw_and_pitch_are_never_turned_away(self):
+        for yaw, pitch in ((37, -25), (60, 30), (85, 30), (90, -40), (-120, 10)):
+            self.assertEqual(build.thumb_tilt({"yaw": yaw, "pitch": pitch, "roll": 0}), 0)
+
+    def test_heads_turned_aside_are_turned_less(self):
+        # Three-quarter view: between the roll's own part in the picture (34) and a level eye line (55).
+        self.assertEqual(build.thumb_tilt({"yaw": 34, "pitch": -23, "roll": 44}), 46)
+        self.assertEqual(build.thumb_tilt({"yaw": -34, "pitch": -23, "roll": -44}), -46)    # mirrored
+        # Side view: the roll leans the head toward the viewer; the picture is left almost as drawn
+        # (levelling the short eye line would lay these heads on their side: 77 and 90 degrees).
+        self.assertEqual(build.thumb_tilt({"yaw": 85, "pitch": 0, "roll": 20}), 0)
+        self.assertEqual(build.thumb_tilt({"yaw": 90, "pitch": 0, "roll": 20}), 0)
+
+
 class BuildVersionTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -71,7 +95,7 @@ class BuildVersionTest(unittest.TestCase):
 
     def test_the_shipped_registry_matches_the_published_pose_results(self):
         saved = json.loads(build.VERSIONS.read_text(encoding="utf8"))
-        self.assertEqual([e["version"] for e in saved["pose model"]], [1, 2])
+        self.assertEqual([e["version"] for e in saved["pose model"]], [1, 2, 3])
         self.assertEqual([e["version"] for e in saved["quality filter"]], [1, 2, 3])
 
 

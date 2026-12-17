@@ -63,10 +63,13 @@ THUMB_QUALITY = 88   # WebP. Measured on 160 crops against the JPEG (quality 88)
 PATCHES = [
     ("browse.js", 'fetch("/api/feedback")', 'fetch("api/feedback.json")'),
     ("browse.js", 'fetch("/api/refs")', 'fetch("api/refs.json")'),
-    # Grid crops are pre-rendered upright-as-drawn; the viewer's Straighten still works (CSS).
+    # Grid crops are pre-rendered straightened (thumb_tilt below): one crop per face, turned so
+    # the head sits upright, as the local browser's Straighten does. The tilt in the address only
+    # makes browsers and the Worker's cache fetch a crop again when its tilt changed.
     ("browse.js", '  const tilt = settings.straighten ? Math.round((r.mirrored ? -1 : 1) * tiltDeg(r)) : 0;\n'
                   '  return `/thumb/${r.key}.jpg${Math.abs(tilt) >= 3 ? `?tilt=${tilt}` : ""}`;',
-                  '  return `thumb/${r.key}.webp`;'),
+                  '  const tilt = Math.round((r.mirrored ? -1 : 1) * tiltDeg(r));\n'
+                  '  return `thumb/${r.key}.webp${Math.abs(tilt) >= 3 ? `?t=${tilt}` : ""}`;'),
     ("browse.js", 'const imageUrl = (r) => `/image/${r.id}`;', 'const imageUrl = (r) => `img/${r.id}.webp`;'),
     # X removes a face from the library: a dev tool, and there is no server to save it.
     ("browse.js", 'if (e.key.toLowerCase() === "x" && !e.ctrlKey', 'if (false && e.key.toLowerCase() === "x" && !e.ctrlKey'),
@@ -83,7 +86,8 @@ PAGE_SCRIPTS = '  <script type="module" src="browse.js"></script>\n  <script typ
 PAGE_IMPORTMAP = re.compile(r'  <script type="importmap">.*?</script>\n', re.S)
 PUBLIC_CSS = """/* Public build: the curation and review tools stay local (PRODUCT.md, "Dev-only controls"). */
 .section.dev, .viewer-dev { display: none !important; }
-/* Grid crops are pre-rendered, so the grid can't straighten them; the viewer still can. */
+/* Grid crops are pre-rendered straightened, so the grid can't show them as drawn; the viewer's
+   Straighten button still turns the full picture either way. */
 label.check:has(#straighten) { display: none !important; }
 """
 
@@ -329,6 +333,16 @@ def make_view(src: Path, lib_path: Path, dst: Path, head_lib_px: float) -> tuple
         return im.size
 
 
+def thumb_tilt(ref: dict, edit: dict | None = None) -> int:
+    """Degrees to turn a face's grid crop back so the head sits upright: the tilt of the angles
+    the page shows for it (the hand-corrected ones where there are any), whole degrees, and 0
+    under 3 degrees, where the local browser leaves a crop alone too."""
+    from manneko import app
+    pose = edit or ref
+    tilt = round(app.head_tilt(pose["yaw"], pose["pitch"], pose["roll"]))
+    return tilt if abs(tilt) >= 3 else 0
+
+
 def main() -> None:
     from manneko import app
     libs = [("danbooru", (ROOT / "data").resolve(), app.LABEL_DIR)]
@@ -336,6 +350,7 @@ def main() -> None:
     ready = WEB_EXPORT / "full" / "danbooru"   # twitter-likes-sorter's Danbooru full views
 
     refs, boxes, owner, edits, total = [], {}, {}, {}, 0
+    tilts = {}   # face key -> degrees its grid crop is turned back (thumb_tilt)
     views = {}   # image id -> (library, library image path, original or None, ready view or None, head px)
     per_lib = {}
     for name, data, labels in libs:
@@ -394,6 +409,7 @@ def main() -> None:
         if "qp" in r:
             r["qp"] = round(r["qp"], 2)   # quality model score: the page's Random order favours high ones
         boxes[r["key"]] = r.get("bbox")  # unscaled: what the face crop is cut from
+        tilts[r["key"]] = thumb_tilt(r, edits.get(r["key"]))
         if r.get("bbox"):
             # Boxes are in library image pixels; the full view is larger, so scale them to it.
             r["bbox"] = [round(v * made[r["id"]][1]) for v in r["bbox"]]
@@ -410,15 +426,20 @@ def main() -> None:
     print(f"Under the logo: {' / '.join(info)}")
 
     (BUCKET / "thumb").mkdir(parents=True, exist_ok=True)
-    # Face crops are kept between builds; one is remade when its face box changed since the
-    # last build (thumb-boxes.json). Without that file, existing crops are taken as current.
+    # Face crops are kept between builds; one is remade when its face box or its tilt changed
+    # since the last build (thumb-boxes.json: the box, then the tilt when there is one). Without
+    # that file, existing crops are taken as current.
+    cut = {k: (box + [tilts[k]] if box and tilts[k] else box) for k, box in boxes.items()}
     boxes_file = OUT / "thumb-boxes.json"
-    old_boxes = json.loads(boxes_file.read_text(encoding="utf8")) if boxes_file.exists() else dict(boxes)
+    old_boxes = json.loads(boxes_file.read_text(encoding="utf8")) if boxes_file.exists() else dict(cut)
+    remade = sum(1 for k in keys if old_boxes.get(k) != cut[k])
+    print(f"Face crops: {sum(1 for k in keys if tilts[k]):,} of {len(keys):,} straightened; {remade:,} to remake",
+          flush=True)
 
     def thumb(key: str) -> str | None:
         dst = BUCKET / "thumb" / f"{key}.webp"
-        if not dst.exists() or old_boxes.get(key) != boxes[key]:
-            crop = owner[key].face_crop(key)
+        if not dst.exists() or old_boxes.get(key) != cut[key]:
+            crop = owner[key].face_crop(key, tilts[key])
             if crop is None:
                 return key
             tmp = dst.with_suffix(".tmp")   # a build stopped half-way leaves no broken crop behind
@@ -430,7 +451,7 @@ def main() -> None:
         missing = [k for k in ex.map(thumb, sorted(keys)) if k]
     if missing:
         sys.exit(f"{len(missing)} thumbnails could not be made, e.g. {missing[:3]}")
-    boxes_file.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf8")
+    boxes_file.write_text(json.dumps(cut, separators=(",", ":")), encoding="utf8")
 
     lines = [f"img/{i}.webp\t{made[i][0]}\timage/webp" for i in sorted({r['id'] for r in refs})]
     lines += [f"thumb/{k}.webp\t{BUCKET / 'thumb' / (k + '.webp')}\timage/webp" for k in sorted(keys)]
