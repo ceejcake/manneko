@@ -24,6 +24,7 @@ from manneko.pose import estimate_pose as ep
 PITCH_BIAS = 3.0      # the solver reads pitch this many degrees too high (renders and human labels agree)
 AGREE = 20.0          # degrees: closer than this, blend
 NET_WEIGHT = (0.5, 0.5, 0.2)   # network share of yaw, pitch, roll in a blend (the eye line gives the solver a precise roll)
+HQ_SOLVER_SHARE = {"pixiv": .25, "osu": .125}  # maximum solver share of yaw and pitch
 
 
 def solver_score(row: dict) -> tuple[float, list[str]]:
@@ -110,10 +111,25 @@ def blend(a, b, w_b):
     return tuple(x + wi * ((y - x + 180) % 360 - 180) for x, y, wi in zip(a, b, w))
 
 
+def adaptive_blend(solver_pose, net, score, origin):
+    """For an already accepted HQ blend, scale the landmark contribution by fit quality."""
+    trust = max(0., min(1., score / 80.))
+    if not trust:
+        return net, "network"
+    # The eye line gives a stronger roll cue than the template gives for yaw or pitch.
+    share = HQ_SOLVER_SHARE[origin] * trust
+    angles = blend(net, solver_pose, (share, share, .8 * trust))
+    return tuple((a + 180) % 360 - 180 for a in angles), "both"
+
+
 def fuse(solver: dict | None, net, flip_gap: float | None, det_score: float = 1.0, *,
-         agree: float = AGREE, net_weight=NET_WEIGHT, pitch_bias: float = PITCH_BIAS) -> dict | None:
+         agree: float = AGREE, net_weight=NET_WEIGHT, pitch_bias: float = PITCH_BIAS,
+         agreement_net=None, adaptive_origin=None) -> dict | None:
     """solver: results.csv-style row (or None); net: (yaw, pitch, roll) or None.
 
+    agreement_net optionally supplies the baseline angles for the gap, confidence
+    and blend decision. The final angle always uses the supplied net prediction.
+    adaptive_origin opts a known HQ source into the per-library weights.
     Returns dict(yaw, pitch, roll, conf, source, gap, reasons) or None when there is nothing.
     """
     has_solver = bool(solver and solver.get("yaw") not in ("", None))
@@ -135,15 +151,19 @@ def fuse(solver: dict | None, net, flip_gap: float | None, det_score: float = 1.
         reasons.append("Network only (landmarks failed)")
         ang, source, gap = net, "network", None
     else:
-        gap = gap_deg(s_ang, net)
+        gap = gap_deg(s_ang, net if agreement_net is None else agreement_net)
         if gap <= agree:
-            ang, source = blend(s_ang, net, net_weight), "both"
-            ang = tuple((a + 180) % 360 - 180 for a in ang)   # a blend across +-180 can step past it
+            if adaptive_origin in HQ_SOLVER_SHARE:
+                ang, source = adaptive_blend(s_ang, net, s_score, adaptive_origin)
+            else:
+                ang, source = blend(s_ang, net, net_weight), "both"
+                ang = tuple((a + 180) % 360 - 180 for a in ang)
             conf = 100 - 1.6 * gap - 1.0 * wobble - 0.12 * (100 - s_score)
         else:
             ang, source = net, "network"
             conf = 62 - 0.5 * (gap - agree) - 2.0 * wobble
-            reasons.append(f"Solver and network differ by {gap:.0f}°")
+            label = "network" if agreement_net is None else "baseline network"
+            reasons.append(f"Solver and {label} differ by {gap:.0f}°")
         reasons += [r for r in s_reasons if r != "Weak face detection"]
     if wobble > 8:
         reasons.append(f"Mirror check differs by {wobble:.0f}°")

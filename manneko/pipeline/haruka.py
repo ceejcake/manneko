@@ -210,6 +210,46 @@ def read_tags(data: Path) -> dict[int, dict]:
         return {int(r["id"]): r for r in csv.DictReader(fh) if (r.get("id") or "").isdigit()}
 
 
+# Expressions for the browser's Expressions filter (web/tag-filters.js has the labels, by key).
+# key -> (tags, cutoff). A picture has the expression when any of its tags reaches the cutoff.
+# Face shapes (mouth open, eyes shut) are tagged confidently; moods are not, so they use 0.3:
+# at 0.5 "angry" matches 30 of 30k images, at 0.3 the group matches about 2,000.
+EXPRESSIONS = {
+    "smile": ({"smile", "grin", ":d", "light_smile"}, 0.5),
+    "closed_mouth": ({"closed_mouth", "expressionless"}, 0.5),
+    "open_mouth": ({"open_mouth", ":o"}, 0.5),
+    "blush": ({"blush", "nose_blush", "full-face_blush"}, 0.5),
+    "closed_eyes": ({"closed_eyes", "^_^"}, 0.5),
+    "wink": ({"one_eye_closed", ";d"}, 0.5),
+    "tongue": ({"tongue_out", ":p", ":q"}, 0.5),
+    "fangs": ({"sharp_teeth", "fang", "fangs", "skin_fang"}, 0.5),
+    "sweat": ({"sweat", "sweatdrop", "flying_sweatdrops"}, 0.5),
+    "crying": ({"tears", "crying", "crying_with_eyes_open", "tearing_up", "streaming_tears"}, 0.5),
+    "angry": ({"angry", "v-shaped_eyebrows", "frown", "furrowed_brow"}, 0.3),
+    "sad": ({"sad", "despair"}, 0.3),
+    "surprised": ({"surprised", "wide-eyed"}, 0.3),
+    "smug": ({"smug", "evil_smile"}, 0.3),
+    "pout": ({"pout"}, 0.3),
+}
+
+
+def expressions(tags: dict[str, float]) -> str:
+    """{tag: probability} -> the EXPRESSIONS keys it has, space-separated ("" for none)."""
+    return " ".join(k for k, (names, cut) in EXPRESSIONS.items()
+                    if any(tags.get(t, 0) >= cut for t in names))
+
+
+def expression_index(data: Path) -> dict[int, str]:
+    """Image id -> its expression keys, for every image in <data>/tags_haruka.csv."""
+    out = {}
+    for i, r in read_tags(data).items():
+        try:
+            out[i] = expressions(json.loads(r.get("tags") or "{}"))
+        except ValueError:
+            continue
+    return out
+
+
 def tag_library(data: Path, batch: int = 16, limit: int | None = None, tagger=None) -> dict:
     """Tag the images of <data>/images that tags_haruka.csv lacks (or has from other weights)."""
     data = Path(data)

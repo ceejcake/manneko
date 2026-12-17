@@ -27,6 +27,15 @@ TWITTER_LABELS = ROOT / "labels_twitter"
 TWITTER_BASE = 8_000_000_000
 
 
+def source_index(data_dir: Path) -> dict[str, str]:
+    """Return library source by image id. Danbooru has no source manifest."""
+    path = data_dir / "sources.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf8", newline="") as fh:
+        return {r["id"]: r.get("source") or "" for r in csv.DictReader(fh)}
+
+
 def dhash(img):
     """64-bit difference hash of a BGR (or grey) image."""
     grey = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -517,10 +526,10 @@ def gate(cur, cand, n_unsure, n_random):
     if round(worse, 6) > RANDOM_SLACK:
         return False, f"random set worse by {worse:.1f} deg"
     if not cand["unsure"] < cur["unsure"]:
-        return False, (f"unsure set not better ({cand['unsure']:.1f} vs "
-                       f"{cur['unsure']:.1f} deg)")
-    return True, (f"unsure {cur['unsure']:.1f} -> {cand['unsure']:.1f} deg, "
-                  f"random {cur['random']:.1f} -> {cand['random']:.1f} deg")
+        return False, (f"unsure set not better ({cand['unsure']:.3f} vs "
+                       f"{cur['unsure']:.3f} deg)")
+    return True, (f"unsure {cur['unsure']:.3f} -> {cand['unsure']:.3f} deg, "
+                  f"random {cur['random']:.3f} -> {cand['random']:.3f} deg")
 
 
 def read_labels(labels):
@@ -627,7 +636,7 @@ def score_models(names, libs, device=None):
         for which, key in (("heldout", "unsure"), ("random", "random")):
             crops, kept = label_crops(rows, sets[which], data)
             picked[lib, key] = (crops, [{"truth": [r["label"][a] for a in pn.AXES]} for r in kept])
-    dan = _danbooru_random() if len(libs) == 1 else None
+    dan = _danbooru_random() if len(libs) == 1 and libs[0][0] != "Danbooru" else None
     device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
     scores, per_lib, dan_scores = {}, {}, ({} if dan is not None else None)
     for name in names:
@@ -669,7 +678,69 @@ def base_pseudo_axes(path):
 
 
 def _fmt(v):
-    return "-" if v is None else f"{v:5.1f}"
+    return "-" if v is None else f"{v:.3f}"
+
+
+def calibrate(data=HQ, labels=HQ_LABELS, also=(), danbooru=None):
+    """Fit a separate checkpoint from the existing round's train labels. Never promote it."""
+    import torch
+    from manneko.pose import pose_net as pn, yaw_calibration
+
+    profile_name = "danbooru" if danbooru else "shared"
+    profile = yaw_calibration.PROFILES[profile_name]
+    libs, training, protect = [], [], []
+    if danbooru:
+        labels = Path(labels)
+        split = load_split(labels / "split.json")
+        if not split["assigned"]:
+            raise SystemExit(f"Missing HQ split in {labels}. Run an HQ round first.")
+        protect.append((data, labels, split, read_labels(labels)))
+        targets = [("Danbooru", *danbooru)]
+    else:
+        targets = [("HQ", data, labels)]
+        for d, l in also:
+            name = Path(l).name
+            targets.append(("Danbooru" if name == "labels" else name, d, l))
+    for name, d, l in targets:
+        d, l = Path(d), Path(l)
+        split = load_split(l / "split.json")
+        if not split["assigned"] or not (d / "crops/labels_index.json").exists():
+            raise SystemExit(f"Missing split or indexed label crops for {l}. Run an HQ round first.")
+        if any(lib[0] == name for lib in libs):
+            raise SystemExit(f"Duplicate library name: {name}")
+        libs.append((name, d, l, split))
+        training.append((d, l, split, read_labels(l)))
+    human = pn.pooled_human_train(training, protect=protect)
+    if human is None:
+        raise SystemExit("No eligible train labels for calibration")
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    checkpoint = torch.load(pn.OUT / f"{PROMOTED}.pt", map_location="cpu")
+    if checkpoint.get("yaw_strength"):
+        raise SystemExit("Start from an uncalibrated HQ checkpoint")
+    model = pn.model_from_checkpoint(checkpoint, device)
+    rotations, _ = pn.predict(model, human["crops"], device)
+    strength = yaw_calibration.fit(rotations, human["rots"], human["weights"], profile)
+    del model
+    print(f"Yaw strength {strength:.3f} fitted on {len(rotations)} training faces", flush=True)
+    checkpoint.update(yaw_strength=strength, yaw_profile=profile_name)
+    dest = pn.OUT / f"{profile.checkpoint}.pt"
+    tmp = dest.with_suffix(".pt.tmp")
+    torch.save(checkpoint, tmp)
+    tmp.replace(dest)
+    del checkpoint
+    print(f"Saved {dest}. The active checkpoint is unchanged.", flush=True)
+
+    names = [PROMOTED, profile.checkpoint]
+    shared = yaw_calibration.PROFILES["shared"].checkpoint
+    if danbooru and (pn.OUT / f"{shared}.pt").is_file():
+        names.insert(1, shared)
+    scores, n, _, per_lib = score_models(names, libs, device)
+    print("Mean rotation error in degrees: " + " -> ".join(names))
+    for key, count in n["by_library"].items():
+        print(f"{key} (n={count}): " + " -> ".join(_fmt(per_lib.get(name, {}).get(key)) for name in names))
+    if len(libs) > 1:
+        for key in ("unsure", "random"):
+            print(f"Pooled {key}: " + " -> ".join(_fmt(scores[name][key]) for name in names))
 
 
 def run_round(data=HQ, labels=HQ_LABELS, steps=2000, force_train=False, also=()):
@@ -839,6 +910,16 @@ def main(argv=None):
                    help="another library to learn from and score (repeatable), e.g. "
                         "the Danbooru data folder and its labels folder")
     p.set_defaults(fn=lambda a: train_quality(a.data, a.labels, a.also))
+    p = sub.add_parser("calibrate", help="fit and score a separate yaw-calibrated HQ checkpoint")
+    p.add_argument("--data", type=Path, default=HQ)
+    p.add_argument("--labels", type=Path, default=HQ_LABELS)
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--also", action="append", default=[], metavar="DATA=LABELS",
+                        help="fit one shared calibration with the additional libraries")
+    target.add_argument("--danbooru", metavar="DATA=LABELS",
+                        help="fit only Danbooru, excluding near-duplicates of both libraries' holdouts")
+    p.set_defaults(fn=lambda a: calibrate(a.data, a.labels, [x.split("=", 1) for x in a.also],
+                                         a.danbooru.split("=", 1) if a.danbooru else None))
     p = sub.add_parser("round", help="fine-tune the branch on the HQ labels, promote it "
                                      "only if it beats the current HQ model on held-out labels")
     p.add_argument("--data", type=Path, default=HQ)

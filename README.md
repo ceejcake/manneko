@@ -45,7 +45,7 @@ pitch and roll, and check or correct the estimated angle on a 3D head.
 
 | Launcher | What it starts |
 |---|---|
-| `launchers/2 - label faces.bat` | Pose checker + label queue (loads the face detector; without a GPU each image takes a second or two) |
+| `launchers/2 - label faces.bat` | Pose checker (loads the face detector; without a GPU each image takes a second or two). Its Label queue opens the review page |
 | `launchers/3 - browse references.bat` | Reference browser only; starts instantly |
 | `launchers/4 - test weighted poses.bat` | Experimental landmark confidence weighting |
 | `launchers/5 - test robust poses.bat` | Experimental robust fitting, port 8001 |
@@ -103,17 +103,26 @@ crops are cached next to the plain ones in `data/thumbs` (name ends in `_t<degre
 - Open the browser and select Start low-confidence review, or open a face and choose Review pose.
   Adjust the original orientation, even for mirrored search results. Enter saves, S skips in a queue,
   Edit review revises.
+- Every correction happens on one page, `train.html`: the phone training page
+  (`/manneko/train`), which `manneko.app` serves from the local libraries
+  (`manneko/train_page.py`). Its header lists the queues. The checker's Label queue panel picks a
+  queue and opens the same page. With a mouse and a wide window the picture sits beside the
+  controls; `Shift`+drag or the wheel tilts the head. It needs no detector (`--no-detector` works).
 - Clear, uncertain, hard and direct reviews can update browser matches when the face and image match.
   Corrections are appended to `labels/labels.jsonl`; the latest matching review wins. The CSV and
   detector weights are unchanged. Random test labels stay separate.
 - Low-confidence queues omit hidden, skipped and labeled items, interleave up, down, rolled, profile
   and other poses, exclude poor ratings and favor a mix of artists.
 - Use Reviewed only and turn off Use corrected angles for comparison.
+- The Blind repeat queue asks again for evaluation faces (random and held-out labels)
+  with no estimate or earlier label shown, to measure how consistent the labels are. Add other
+  libraries with `--repeat-also DATA=LABELS`. Repeats go to `<labels>/repeats.jsonl` and leave
+  `labels.jsonl` unchanged; `python -m manneko.eval.eval_repeats` scores them. `S` there saves
+  "cannot tell". See [docs/pose-improvements.md](docs/pose-improvements.md#blind-repeats).
 
 ### Quality and aspect ratings
 
-- In a pose queue, 1 Good, 2 Acceptable and 3 Poor save independently of the pose. Enter saves the
-  pose; S skips the pose and keeps the rating.
+- The review page asks for the pose only. Rate quality in the browser or on the Keep / skip page.
 - In the browser, Rate quality only shuffles visible, measured, unrated faces across all angles.
   Rating advances, S defers, Left goes back, Clear removes the current rating. Poor does not hide a face.
 - Ratings go in `labels/quality.jsonl` (latest timestamp wins). Construction and Perspective scores go
@@ -121,8 +130,8 @@ crops are cached next to the plain ones in `data/thumbs` (name ends in `_t<degre
 
 ### Quick removal
 
-X removes the current face from the visible library and future review queues. Undo remove restores
-the last removal in this tab. In the browser, Hidden only shows removed faces for later restoration.
+In the browser, X removes the current face from the visible library and future review queues. Undo
+remove restores the last removal in this tab. Hidden only shows removed faces for later restoration.
 Removal leaves original images, quality ratings and pose labels intact.
 
 ### Keyboard shortcuts
@@ -133,10 +142,12 @@ Removal leaves original images, quality ratings and pose labels intact.
 | `D` | Checker | Dim the reference to 35% or restore it |
 | `L` | Checker | Switch Sphere / Loomis head |
 | `Shift` + `1`-`9`, `Shift` + `0` | Checker | My angle confidence 1-10 (Clear removes it on the next save) |
-| `1` / `2` / `3` | Queues | Quality: Good / Acceptable / Poor |
-| `Enter` | Queues | Save |
-| `S` | Queues | Skip |
-| `X` | Browser, queues | Remove the face from the library |
+| `1` / `2` / `3` | Browser (Rate quality) | Quality: Good / Acceptable / Poor |
+| `Enter` | Review page | Save |
+| `S` | Review page | Skip (Cannot tell in a blind repeat) |
+| `←` `→`, `↑` `↓`, `Q` `E` | Review page | Yaw, pitch, roll in 5° steps (`Shift`: 1°) |
+| `[` / `]`, `R`, `H`, `Backspace` | Review page | Turn the picture, reset, hide the head, go back |
+| `X` | Browser | Remove the face from the library |
 | `B` | Viewer | Save the drawing for practice |
 | `Space`, arrows, `Esc` | Timed practice | Pause, move, end |
 
@@ -155,7 +166,7 @@ Two estimators feed the browser:
 - **Network:** `manneko/pose/pose_net.py`, a ConvNeXt that looks at the whole head crop. It starts
   from SmilingWolf/wd-convnext-tagger-v3 (Apache-2.0) and is trained on rendered 3D heads with exact
   angles, on real drawings where the solver is confident (yaw and roll only), and on Danbooru
-  "profile" tags. Human labels are never trained on.
+  "profile" tags. The HQ branch also learns from the training partition of human labels.
 
 `manneko/pose/pose_fusion.py` combines them: within 20 degrees of each other they are blended;
 further apart, or when landmarks fail, the network is used. Their agreement drives the 0-100
@@ -241,6 +252,7 @@ To compare on fresh labels, run `python -m manneko.pose.pose_data labels` and
 ```
 manneko/              Python package (run modules with python -m manneko.<module>)
   app.py              local web server: reference browser, pose checker, label queues
+  train_page.py       the review page (web/train.html) served from the local libraries
   export_portable.py  portable copies and merge-back
   pose/               landmark solver, pose network, fusion, crops and landmark caches
   eval/               accuracy on human labels and on Blender renders
@@ -295,8 +307,8 @@ python -m manneko.pipeline.danbooru_pipeline select
 ### HQ library
 
 A separate, local-only library of high-quality faces (pixiv rankings and osu! backgrounds) with its
-own labels and its own fine-tuned network. `data_hq/` and `labels_hq/images/` are never published or
-committed, and nothing from them reaches `labels/`, Danbooru training or the public build.
+own labels. The joint pose model can learn from both libraries with `round --also data=labels`.
+The libraries keep separate image folders, label logs and evaluation splits.
 
 ```powershell
 python -m manneko.pipeline.pixiv_ranking crawl --start 2025-11-01 --end 2025-11-30   # ranking pages
@@ -323,6 +335,184 @@ its mean rotation error with the current HQ model on the held-out unsure and ran
 says whether the candidate was promoted to `models/pose_net/pose_net_hq.pt` and why. It promotes
 only if it wins on unsure labels and is not more than 1 degree worse on random ones, with at least
 20 held-out unsure and 30 random labels.
+
+### Preview yaw calibration
+
+See [Pose accuracy experiments and next steps](docs/pose-improvements.md) for the
+recommended previews, results across all three libraries, and the blind labeling plan.
+
+The joint model tends to turn partly facing heads too far sideways. The calibration fits one
+coefficient on training labels, using the same confidence weights and duplicate exclusions as
+the last round. It turns each prediction around the head's vertical axis before landmark fusion.
+The adjustment fades near profiles and leaves straight-ahead predictions unchanged.
+
+Use the same data and label directories as the training round. Each data directory needs
+its library images and indexed label crops. The preview command reuses the library predictions
+from the **same uncalibrated** `pose_net_hq` checkpoint. Older caches omit the checkpoint name.
+
+```powershell
+python -m manneko.pipeline.hq calibrate --also data=labels
+python -m manneko.pose.fuse_pose --calibrated --data data_hq
+python -m manneko.app --calibrated --data data_hq --labels labels_hq --turns --port 8013
+```
+
+This writes `models/pose_net/pose_net_hq_calibrated.pt` and `data_hq/pose_calibrated/results.csv`.
+Keep this shared calibration for pixiv and osu!. The original model and tables stay active
+without the preview flag. Refit and rebuild the previews after promoting new weights.
+
+On 2026-12-17 the fit used 276 training faces. Mean rotation errors on the existing evaluation
+split were as follows, in degrees. The browser columns include landmark fusion.
+
+| Evaluation group | Faces | Network | Calibrated network | Browser | Preview |
+|---|---:|---:|---:|---:|---:|
+| Pixiv + osu! unsure | 37 | 7.81 | 6.88 | 7.79 | 6.95 |
+| Pixiv + osu! random | 67 | 8.37 | 7.19 | 8.44 | 7.63 |
+| Danbooru unsure | 28 | 10.09 | 9.43 | 10.45 | 9.90 |
+| Danbooru random | 78 | 9.32 | 9.69 | 7.16 | 7.44 |
+| All | 210 | 8.85 | 8.36 | 8.12 | 7.74 |
+
+#### Pixiv and osu! preview with extra views
+
+The Danbooru crop settings raised mean error on the 104 Pixiv and osu! evaluation faces
+from 7.39° to 7.44°. The optional `hq-multi` preview uses the same shared calibration
+and adds views only for heads tilted more than 25°. It tries one tighter crop and
+two views rotated 15° either side of upright. Each view must agree with the original
+rotation to within 20°. The calibrated single view still determines solver agreement
+and confidence. No new weights are fitted.
+
+Build the single-view preview above first. The following commands use the same indexed
+library crops and write the new angles to `data_hq/pose_hq_multi/results.csv`.
+
+```powershell
+python -m manneko.pose.fuse_pose --calibrated hq-multi --data data_hq
+python -m manneko.eval.eval_views --hq
+python -m manneko.app --calibrated hq-multi --data data_hq --labels labels_hq --turns --no-detector --port 8016
+```
+
+The evaluation splits the results by the source in `data_hq/sources.csv`. Add
+`--renders --render-data ../manneko-hq/data` to the evaluation command to include the
+known-angle grid renders from a separate checkout. Omit `--no-detector` to use the live
+estimator as well as the reference browser.
+
+On 2026-12-17 the fused poses gave the following mean rotation errors before browser filtering.
+
+| Evaluation group | Faces | Single view | Extra views | Within 10° |
+|---|---:|---:|---:|---:|
+| Pixiv | 32 | 7.886° | 7.865° | 23 → 24 |
+| osu! | 72 | 7.163° | 7.073° | 55 → 57 |
+| Both, unsure | 37 | 6.951° | 6.791° | 27 → 30 |
+| Both, random | 67 | 7.626° | 7.607° | 51 → 51 |
+| Both, total | 104 | 7.386° | 7.317° | 78 → 81 |
+
+The 48 faces below the tilt threshold kept identical angles. On 436 known-angle renders,
+network mean error went from 8.92° to 8.89° and from 10.85° to 10.66° after quarter turns.
+These comparisons are exploratory. Several view combinations were tried on the same
+faces, and a paired bootstrap interval for the overall gain includes zero.
+
+#### Adaptive fusion for Pixiv and osu!
+
+`hq-adaptive` reads the saved `hq-multi` table and `sources.csv`. It changes only rows where
+the previous preview blended the network and landmarks. The landmark share of yaw and pitch
+is capped at 25% on Pixiv and 12.5% on osu!. Roll retains an 80% cap because the eye line
+is a useful cue. Each share scales linearly with the solver's fit score up to 80 out of
+100. A score of zero leaves the network in control. Confidence and the original agreement
+check stay fixed. Other sources keep their existing weights.
+
+```powershell
+python -m manneko.pose.fuse_pose --calibrated hq-adaptive --data data_hq
+python -m manneko.eval.eval_views --adaptive
+python -m manneko.app --calibrated hq-adaptive --data data_hq --labels labels_hq --turns --no-detector --port 8017
+```
+
+Rebuild this preview after updating `hq-multi`. The new table is saved to
+`data_hq/pose_hq_adaptive/results.csv`. For live estimates, omit `--no-detector`. The
+estimator uses the uploaded filename stem to look up the source by image ID and keeps
+the previous blend for unknown IDs.
+
+Mean rotation errors on the same 2026-12-17 faces, before browser filtering
+
+| Group | Faces | HQ multi | Adaptive | Within 10° |
+|---|---:|---:|---:|---:|
+| Pixiv | 32 | 7.865° | 7.466° | 24 → 27 |
+| osu! | 72 | 7.073° | 6.558° | 57 → 59 |
+| Both, unsure | 37 | 6.791° | 6.641° | 30 → 30 |
+| Both, random | 67 | 7.607° | 6.946° | 51 → 56 |
+| Both, total | 104 | 7.317° | 6.838° | 81 → 86 |
+
+The previous blend applied to only two unsure faces, both from osu!. Most of the gain
+comes from random faces. Removing the three largest improvements leaves a 0.31° gain
+overall. With independent 5° random shifts of the human targets, the average gain was
+0.42° over 5,000 trials. These labels helped compare weighting rules. Check fresh labels
+before drawing conclusions about the exact weights, especially for the smaller Pixiv set.
+
+#### Danbooru calibration
+
+Use the Danbooru data directory with the indexed label crops for fitting. For the browser,
+use the directory containing the corresponding `pose_net/library.npz` and `final.csv`.
+
+```powershell
+python -m manneko.pipeline.hq calibrate --danbooru data=labels
+python -m manneko.pose.fuse_pose --calibrated danbooru --data data
+python -m manneko.app --calibrated danbooru --data data --labels labels --port 8014
+```
+
+This fits on Danbooru training faces only, excluding near-duplicates of either library's
+evaluation images. The separate checkpoint `pose_net_danbooru_calibrated.pt` concentrates
+the correction on more frontal poses. The solver agreement check, gap and confidence use
+the raw network estimate. The final blend uses the calibrated angles. The preview table
+lives in `data/pose_calibrated_danbooru/`. When exports differ by one pixel on a box edge,
+this preview accepts a unique matching image and face number with all edges within one pixel.
+
+The 2026-12-17 Danbooru fit used 134 training faces. Mean rotation errors below use the
+same evaluation labels and compare the saved poses before browser visibility filters.
+
+| Evaluation group | Faces | Shared network | Separate network | Shared fused | Separate fused |
+|---|---:|---:|---:|---:|---:|
+| Danbooru random | 78 | 9.69° | 9.30° | 7.44° | 7.09° |
+| Danbooru unsure | 28 | 9.43° | 9.47° | 9.90° | 9.93° |
+| Danbooru total | 106 | 9.62° | 9.34° | 8.09° | 7.84° |
+| All, keeping pixiv and osu! unchanged | 210 | 8.36° | 8.22° | 7.74° | 7.62° |
+
+These labels were used to compare several approaches. Confirm the result on fresh random faces
+before a rollout, especially on Danbooru. For a less biased check, hide the predicted angle
+until the reviewer has saved an independent estimate.
+
+#### Danbooru preview with extra views
+
+`danbooru-multi` reuses the Danbooru checkpoint and asks the network to read a wider crop.
+For heads tilted more than 25° it also tries a tighter crop and a pass without automatic
+straightening. The latter must improve agreement with its mirror. Only views within 20° of
+the original estimate contribute to the rotation average. The original solver agreement,
+mirror gap and confidence still control fusion. This costs extra inference time when
+building the table or estimating a new face. Browsing uses the saved table.
+
+After building the single-view Danbooru preview above, run
+
+```powershell
+python -m manneko.pose.fuse_pose --calibrated danbooru-multi --data data
+python -m manneko.eval.eval_views --data data --labels labels --renders
+python -m manneko.app --calibrated danbooru-multi --data data --labels labels --no-detector --port 8015
+```
+
+If the indexed crops and images live in another checkout, append
+`--crops-data ../manneko-hq/data` to the first two commands and set
+`$env:MANNEKO_IMAGES = (Resolve-Path ../manneko-hq/data/images).Path` for the browser.
+The build checks the crop index against the prediction cache and writes
+`data/pose_danbooru_multi/results.csv`. Omit `--renders` if the grid renders are unavailable.
+
+Mean rotation error on the same 2026-12-17 faces, before browser filtering
+
+| Group | Faces | Single-view network | Extra views | Single-view fused | Extra views fused | Fused within 10° |
+|---|---:|---:|---:|---:|---:|---:|
+| Danbooru unsure | 28 | 9.47° | 8.82° | 9.93° | 9.34° | 19 → 19 |
+| Danbooru random | 78 | 9.30° | 9.20° | 7.09° | 7.06° | 63 → 63 |
+
+The difficult group still gained 0.27° after removing its three largest improvements.
+When each human target was independently rotated 5° around a random axis, the mean gain
+over 5,000 trials was 0.56° on difficult faces and 0.03° on random ones. This checks
+sensitivity to random error only. On 436 renders with known angles, network mean error
+went from 8.97° to 8.89° and from 10.90° to 10.86° after quarter-turn rotations.
+Several view choices were compared on these examples, so treat the gains as exploratory.
 
 ## Development
 

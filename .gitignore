@@ -23,6 +23,9 @@ data/images/
 data/thumbs/
 data/crops/
 data/pose_v4/*.tmp
+data/pose_calibrated/
+data/pose_calibrated_danbooru/
+data/pose_danbooru_multi/
 data/synth/
 data/synth2/
 data/renders/

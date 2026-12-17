@@ -9,9 +9,8 @@ trained on three kinds of supervision:
   pseudo      real drawings where the landmark solver is confident, |yaw|<60 -> capped loss
   tags        real drawings tagged "profile" on Danbooru                     -> must face sideways
 
-The human labels in labels/labels.jsonl are never trained on; their images are removed
-from the real set. They are the test. (Exception, HQ branch: with --split, the train-split
-labels of labels_hq are trained on as a fourth stream; the held-out ones stay the test.)
+With --split the HQ branch also trains on human corrections from the training partition
+of each included library. Random and held-out labels remain evaluation data.
 
     python -m manneko.pose.pose_net train --steps 6000
     python -m manneko.pose.pose_net eval
@@ -38,6 +37,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from manneko.pose import estimate_pose as ep
+from manneko.pose import yaw_calibration
 from manneko import ROOT
 
 DATA = ROOT / "data"
@@ -437,8 +437,12 @@ def merged_held(libs) -> np.ndarray:
 def load_human_train(split: dict, also=()) -> dict | None:
     """Crops, rotations and weights of the train-split human labels of every library given, or
     None if there are none."""
-    libs = human_libraries(split, also)
-    held = merged_held(libs)
+    return pooled_human_train(human_libraries(split, also))
+
+
+def pooled_human_train(libs, *, protect=()):
+    """Extra libraries in protect contribute holdout hashes but no training labels."""
+    held = merged_held([*libs, *protect])
     parts = []
     for data, labels, sp, rows in libs:
         part = _human_train_one(data, labels, sp, rows, held)
@@ -555,8 +559,7 @@ def tilt_of(r: torch.Tensor) -> torch.Tensor:
 
 
 @torch.inference_mode()
-def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0,
-            turn_deg: np.ndarray | None = None):
+def _predict_raw(model, crops, device, batch, straighten, min_tilt, turn_deg, scale):
     """Rotation per crop (averaged with the mirrored view) and the angle between the two views.
 
     The network mostly saw upright heads, so a strongly tilted or sideways head is first
@@ -572,7 +575,8 @@ def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt
 
     def look(x, theta):
         n = len(x)
-        v = F.grid_sample(x, view_grid(n, device, theta), mode="bilinear", padding_mode="border", align_corners=False)
+        grid = view_grid(n, device, theta, scale=torch.full((n,), scale, device=device))
+        v = F.grid_sample(x, grid, mode="bilinear", padding_mode="border", align_corners=False)
         v = normalise(v).contiguous(memory_format=torch.channels_last)
         with torch.autocast("cuda", enabled=device.startswith("cuda")):
             a = model(v)
@@ -586,7 +590,8 @@ def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt
 
     rots, gaps = [], []
     for s in range(0, len(crops), batch):
-        c = torch.from_numpy(np.ascontiguousarray(crops[s:s + batch])).to(device)
+        # Cached crops are read-only memory maps. Torch expects writable storage.
+        c = torch.from_numpy(np.require(crops[s:s + batch], requirements=["C", "W"])).to(device)
         if c.shape[-1] == 4:
             a = c[..., 3:].float() / 255
             c = (c[..., :3].float() * a + 235 * (1 - a)).to(torch.uint8)
@@ -627,6 +632,68 @@ def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt
         rots.append(r.cpu().numpy())
         gaps.append(gap.cpu().numpy())
     return np.concatenate(rots), np.concatenate(gaps)
+
+
+def refine_views(model, crops, device, raw, gaps, *, strategy, batch=96, straighten=2, min_tilt=25., turn_deg=None):
+    """Combine nearby rotations from different crops, keeping the original as the anchor."""
+    # trace(R.T @ V) = 1 + 2 cos(distance). A far-away view may be a different
+    # face in the crop. Never allow several such guesses to outvote the anchor.
+    cutoff = 1 + 2 * math.cos(math.radians(20))
+    total = raw.copy()
+
+    def include(indices, scale, rounds, *, check_mirror=False, turns=None):
+        if turns is None and turn_deg is not None:
+            turns = np.asarray(turn_deg)[indices]
+        other, mirror = _predict_raw(model, crops[indices], device, batch, rounds, min_tilt, turns, scale)
+        accept = np.einsum("nij,nij->n", raw[indices], other) >= cutoff
+        if check_mirror:
+            accept &= mirror < gaps[indices]
+        total[indices] += np.where(accept[:, None, None], other, 0)
+
+    lean = tilt_of(torch.from_numpy(raw)).numpy()
+    tilted = np.flatnonzero(np.abs(lean) > math.radians(min_tilt))
+    if strategy == "danbooru":
+        include(slice(None), 1.0, straighten)
+    elif strategy != "hq":
+        raise ValueError(f"Unknown view strategy: {strategy}")
+    if len(tilted):
+        include(tilted, .75, straighten)
+        if strategy == "hq":
+            # Lean is in original image coordinates, including any detector turn.
+            # Sample either side of upright without straightening away the offset.
+            upright = -np.degrees(lean[tilted])
+            for offset in (15., -15.):
+                include(tilted, NOMINAL, 0, turns=upright + offset)
+        elif straighten:
+            # The projected eye line becomes unstable on side views. Keep the
+            # unstraightened reading only when its mirror check is more consistent.
+            include(tilted, NOMINAL, 0, check_mirror=True)
+    # Project the sum onto SO(3), avoiding wraparound in yaw/pitch/roll.
+    changed = np.any(total != raw, axis=(1, 2))
+    u, _, vt = np.linalg.svd(total[changed])
+    u[:, :, 2] *= np.sign(np.linalg.det(u @ vt))[:, None]
+    total[changed] = u @ vt
+    return total
+
+
+def predict(model, crops, device, batch: int = 96, straighten: int = 2, min_tilt: float = 25.0,
+            turn_deg: np.ndarray | None = None, *, for_fusion=False, multiview=None):
+    """Return calibrated rotations and mirror gaps. Fusion can also request the original
+    angles for its agreement check. Extra views never change that check or the mirror gaps.
+    """
+    raw, gaps = _predict_raw(model, crops, device, batch, straighten, min_tilt, turn_deg, NOMINAL)
+    estimate = raw
+    if multiview:
+        estimate = refine_views(model, crops, device, raw, gaps, batch=batch, straighten=straighten,
+                                min_tilt=min_tilt, turn_deg=turn_deg, strategy=multiview)
+    profile = getattr(model, "yaw_profile", yaw_calibration.PROFILES["shared"])
+    rotations = yaw_calibration.correct(estimate, getattr(model, "yaw_strength", 0.0), profile)
+    if for_fusion:
+        agreement = raw if profile.raw_agreement else None
+        if multiview and not profile.raw_agreement:
+            agreement = yaw_calibration.correct(raw, getattr(model, "yaw_strength", 0.0), profile)
+        return rotations, gaps, matrix_to_angles_np(agreement) if agreement is not None else None
+    return rotations, gaps
 
 
 def report(name, est_ang, items, subset=None):
@@ -851,8 +918,14 @@ def train(args) -> None:
 
 
 def load_model(name: str, device: str):
+    return model_from_checkpoint(torch.load(OUT / f"{name}.pt", map_location=device), device)
+
+
+def model_from_checkpoint(checkpoint, device: str):
     model = PoseNet(pretrained=False).to(device).to(memory_format=torch.channels_last)
-    model.load_state_dict(torch.load(OUT / f"{name}.pt", map_location=device)["model"])
+    model.load_state_dict(checkpoint["model"])
+    model.yaw_strength = checkpoint.get("yaw_strength", 0.0)
+    model.yaw_profile = yaw_calibration.PROFILES[checkpoint.get("yaw_profile", "shared")]
     return model.eval()
 
 
@@ -911,11 +984,12 @@ def main() -> None:
     turn = idx["turn"] if "turn" in idx.files else None   # faces found turned (estimate_pose --turns)
     if turn is not None and turn.any():
         print(f"{int((turn != 0).sum()):,} turned faces: first look turned upright", flush=True)
-    rots, gap = predict(model, real["crops"], device, turn_deg=turn)
+    rots, gap, raw = predict(model, real["crops"], device, turn_deg=turn, for_fusion=True)
     (DATA / "pose_net").mkdir(exist_ok=True)
     np.savez_compressed(DATA / "pose_net/library.npz", image=real["index"]["image"], face=real["index"]["face"],
                         bbox=real["index"]["bbox"], rot=rots.astype(np.float32), flip_gap=gap.astype(np.float32),
-                        angles=matrix_to_angles_np(rots))
+                        angles=matrix_to_angles_np(rots), checkpoint=args.name,
+                        **({"agreement_angles": raw} if raw is not None else {}))
     print(f"{len(rots):,} predictions -> {DATA / 'pose_net/library.npz'}")
 
 

@@ -76,32 +76,16 @@
             <option value="clear">Low confidence · usable detail</option>
             <option value="uncertain">Low confidence · all detail</option>
             <option value="random">Random (test set)</option>
+            <option value="repeat">Blind repeat (consistency)</option>
           </select>
         </div>
         <div id="q-idle">
           <p class="hint">Choose <b>Low confidence</b> to check uncertain browser poses. Usable detail excludes small, soft or unmeasured faces.
-            <b>Random</b> builds an unbiased test set for measuring accuracy.</p>
+            <b>Random</b> builds an unbiased test set for measuring accuracy.
+            <b>Blind repeat</b> asks for faces you labeled before, with no estimate shown, to measure how consistent the labels are.
+            Labeling opens the review page, the same one as on the phone.</p>
           <div class="row"><button class="btn primary" id="q-start">Start labeling</button><a class="btn small" href="browse.html?keep=1" title="Keep (→) or skip (←) the faces the quality model is least sure about">Keep / skip</a></div>
         </div>
-        <div id="q-active" hidden>
-          <div id="q-item"></div>
-          <div id="quality"></div>
-          <div id="queue-confidence"></div>
-          <p class="hint" id="q-effect"></p>
-          <div class="row">
-            <button class="btn primary" id="q-save">Save &amp; next</button>
-            <button class="btn" id="q-retry" hidden>Retry</button>
-            <button class="btn" id="q-skip">Skip</button>
-            <button class="btn small" id="q-stop">Stop</button>
-          </div>
-          <div class="row remove-row">
-            <button class="btn small remove-face" id="q-remove">Remove &amp; next (X)</button>
-          </div>
-          <p class="hint"><b>Drag the head</b> to turn it, drag outside it (or <kbd>Shift</kbd>+drag) to tilt, right-drag (or <kbd>Ctrl</kbd>+drag) to move · <kbd>Enter</kbd> save &amp; next · <kbd>S</kbd> skip · <kbd>←</kbd><kbd>→</kbd> yaw ·
-            <kbd>↑</kbd><kbd>↓</kbd> pitch · <kbd>Q</kbd><kbd>E</kbd> roll · <kbd>Shift</kbd> = 1° steps · <kbd>R</kbd> reset</p>
-        </div>
-        <button class="btn small undo-remove" hidden>Undo remove</button>
-        <p class="hint" role="status" id="q-saved"></p>
         <p class="hint" id="q-stats"></p>
       </div>
 

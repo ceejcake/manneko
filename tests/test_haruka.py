@@ -25,6 +25,22 @@ class FakeHaruka:
 
 
 class HarukaTest(unittest.TestCase):
+    def test_expressions_use_each_groups_cutoff(self):
+        self.assertEqual(haruka.expressions({"grin": 0.6, "blush": 0.4, "angry": 0.35, "pout": 0.2}),
+                         "smile angry")
+        self.assertEqual(haruka.expressions({}), "")
+
+    def test_expression_index_reads_the_tag_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            with open(data / haruka.OUT_NAME, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=["id", "tags"])
+                w.writeheader()
+                w.writerow({"id": 7, "tags": json.dumps({"tongue_out": 0.9, "sweatdrop": 0.55})})
+                w.writerow({"id": 8, "tags": json.dumps({"1girl": 0.99})})
+            self.assertEqual(haruka.expression_index(data), {7: "tongue sweat", 8: ""})
+            self.assertEqual(haruka.expression_index(data / "missing"), {})
+
     def test_tags_only_new_images(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

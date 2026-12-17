@@ -166,7 +166,7 @@ $("review-face").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("close", () => { if (refreshPending) syncFeedback(); });
 let hiddenFaces = new Set();
 // Opened / saved drawings and timed practice (kept in this browser; see practice.js).
-// People / colour / style checkboxes in Filters (see tag-filters.js).
+// People / colour / style checkboxes and the Expressions dropdown in Filters (see tag-filters.js).
 const tagFilters = setupTagFilters({ mount: $("tag-filters"), onChange: () => applyFilters() });
 const practice = setupPractice({
   $, getMatches: () => matches, openViewer: (i) => openViewer(i),
@@ -193,7 +193,7 @@ async function loadRefs() {
     if (!res.ok) throw new Error(data.error || res.statusText);
     refs = data.refs;
     hiddenFaces = new Set(data.hidden);
-    tagFilters.setAvailable(refs.some((r) => r.tags != null));
+    tagFilters.setAvailable(refs);
     await refreshFeedback(feedback);
     $("quality-run").disabled = false;
     $("keep-run").disabled = false;
@@ -693,7 +693,7 @@ function openViewer(i) {
     <div>${r.fitted ? "Fitted" : "Original"} template · fit error ${r.fit_error.toFixed(3)}</div>`;
   const review = $("review-face");
   review.hidden = reserved.has(r.key);
-  review.href = "index.html?review=" + encodeURIComponent(r.key);
+  review.href = "train.html?review=" + encodeURIComponent(r.key);
   review.textContent = edits[r.key] ? "Edit review" : "Review pose";
   if (edits[r.key]) {
     const describe = a => `Y${signed(r.mirrored ? -a.yaw : a.yaw)} P${signed(a.pitch)} R${signed(r.mirrored ? -a.roll : a.roll)}`;

@@ -1,6 +1,4 @@
-import { removals } from "./remove.js";
 import { turnBox } from "./orientation.js";
-import { qualityControls } from "./quality.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
@@ -161,38 +159,32 @@ async function detectTurn(data, steps) {
 }
 
 async function rotateImage(delta) {
-  if (!state.result || saving || queue.loading || quality.busy) return;
+  if (!state.result || saving || detecting) return;
   const target = delta ? (turns + delta + 4) % 4 : 0;
   if (target === turns) return;
   const token = generation;
-  const box = queue.current?.bbox ?? (currentFace() && originalBox(currentFace()));
+  const box = currentFace() && originalBox(currentFace());
   const savedNote = $("note").value;
   const previous = orientations.get(turns);
   previous.adjusted = currentFace() ? {...state.adjusted} : null;
   previous.selected = state.faceIndex;
   previous.confidence = humanConfidence;
-  queue.loading = true;
-  renderQueue();
+  detecting = true;
+  renderBusy();
   $("turn-status").textContent = "Detecting…";
   try {
     const data = orientations.get(target) ?? await detectTurn(original, target);
     if (generation !== token) return;
     orientations.set(target, data);
     let selected = box ? -1 : 0;
-    let best = queue.current ? .5 : .25;
+    let best = .25;
     data.result.faces.forEach((face, i) => {
       const overlap = box && iou(box, turnBox(face.bbox, data.result.width, data.result.height, -target));
       if (overlap > best) { best = overlap; selected = i; }
     });
-    if (selected < 0 && !queue.current && data.result.faces.length) selected = 0;
+    if (selected < 0 && data.result.faces.length) selected = 0;
     turns = target;
     displayImage(data, selected, true);
-    if (queue.current) {
-      queue.index = selected;
-      queue.matched = selected >= 0;
-      quality.show(queue.matched ? queue.current.key : null, queue.current.quality);
-      if (!queue.matched) setStatus("No reliable face match. Try another rotation or Original.", true);
-    }
     if (currentFace() && data.selected === selected && data.adjusted) {
       setAdjusted(data.adjusted);
       setConfidence(data.confidence);
@@ -201,11 +193,9 @@ async function rotateImage(delta) {
   } catch (error) {
     if (generation === token) setStatus(error.message, true);
   } finally {
-    if (generation === token) {
-      queue.loading = false;
-      renderQueue();
-      $("turn-status").textContent = turns ? "Saving in original coordinates" : "";
-    }
+    detecting = false;
+    renderBusy();
+    if (generation === token) $("turn-status").textContent = turns ? "Saving in original coordinates" : "";
   }
 }
 
@@ -239,7 +229,7 @@ window.loadImageBlob = loadImageBlob; // handy for debugging from the console
 
 $("file").addEventListener("change", (e) => {
   const f = e.target.files[0];
-  if (f) { leaveQueue(); loadImageBlob(f, f.name); }
+  if (f) loadImageBlob(f, f.name);
   e.target.value = "";
 });
 
@@ -250,12 +240,12 @@ stage.addEventListener("drop", (e) => {
   e.preventDefault();
   stage.classList.remove("dragover");
   const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
-  if (f) { leaveQueue(); loadImageBlob(f, f.name); }
+  if (f) loadImageBlob(f, f.name);
 });
 window.addEventListener("paste", (e) => {
   if (e.target.matches("input[type=text], input[type=number]")) return;
   const item = [...e.clipboardData.items].find((x) => x.type.startsWith("image/"));
-  if (item) { leaveQueue(); loadImageBlob(item.getAsFile(), "pasted.png"); }
+  if (item) loadImageBlob(item.getAsFile(), "pasted.png");
 });
 
 // ---------------------------------------------------------------------------
@@ -264,7 +254,7 @@ window.addEventListener("paste", (e) => {
 
 function renderFaceList() {
   const faces = state.result?.faces ?? [];
-  $("faces-panel").hidden = faces.length < 2 || Boolean(queue.current);
+  $("faces-panel").hidden = faces.length < 2;
   $("faces").innerHTML = "";
   faces.forEach((f, i) => {
     const b = document.createElement("button");
@@ -732,7 +722,7 @@ canvas.addEventListener("contextmenu", (e) => { if (currentFace()) e.preventDefa
 
 canvas.addEventListener("click", (e) => {
   // Click a face box (in full-image view) to select it.
-  if (queue.current || drag.moved) return;
+  if (drag.moved) return;
   if (!state.result || $("t-zoom").checked) return;
   const r = canvas.getBoundingClientRect();
   const [vx, vy, vw, vh] = viewRect();
@@ -881,29 +871,24 @@ async function postJson(url, body) {
 }
 
 let saving = false;
+let detecting = false;   // a quarter turn is being analyzed
 async function saveLabel(btn) {
   const face = currentFace();
-  if (!face || saving || (queue.current && (!queue.matched || queue.index !== state.faceIndex))) return false;
+  if (!face || saving) return false;
   const token = generation;
   saving = true;
   btn.disabled = true;
   try {
     const out = await postJson("/api/label", {
       sha1: original.result.sha1,
-      face: turns && queue.current ? queue.current.face : state.faceIndex,
+      face: state.faceIndex,
       bbox: originalBox(face),
       predicted: turnPose(state.predicted, -turns),
       label: turnPose(state.adjusted, -turns),
       human_confidence: humanConfidence,
       note: $("note").value.trim(),
-      source: queue.current && queue.matched ? queueSource(queue.current) : undefined,
     });
     if (generation !== token) return false;
-    if ("BroadcastChannel" in window && queue.current) {
-      const reviews = new BroadcastChannel("face-reviews");
-      reviews.postMessage(queue.current.key);
-      reviews.close();
-    }
     $("label-status").textContent = `Saved (${out.count} total in labels/labels.jsonl)`;
     return true;
   } catch (err) {
@@ -914,28 +899,49 @@ async function saveLabel(btn) {
   } finally {
     saving = false;
     btn.disabled = false;
-    renderQueue();
+    renderBusy();
   }
 }
 $("save-label").onclick = () => saveLabel($("save-label"));
 
+function iou(a, b) {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+  const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  if (w <= 0 || h <= 0) return 0;
+  const area = (r) => (r[2] - r[0]) * (r[3] - r[1]);
+  return (w * h) / (area(a) + area(b) - w * h);
+}
+
+// Nothing on the page reacts while an image is being analyzed or a label saved.
+function renderBusy() {
+  const busy = detecting || saving;
+  const confidence = $("angle-confidence");
+  confidence.hidden = !currentFace();
+  confidence.inert = busy;
+  $("orientation").inert = busy;
+  $("orientation").hidden = !state.result;
+  $("save-row").hidden = busy;
+  $("adjust-panel").inert = busy;
+  canvas.style.pointerEvents = busy ? "none" : "";
+}
+
 // ---------------------------------------------------------------------------
-// Label queue: dataset faces served hardest-first (or in random order for a test set)
+// Label queue: every pose correction happens on the training page (train.html, the format
+// of the phone page). This panel picks the queue and shows how far it is.
 // ---------------------------------------------------------------------------
-
-const queue = { items: [], current: null, matched: false, loading: false, pending: null, index: -1 };
-
-const quality = qualityControls((key, rating) => {
-  if (queue.current?.key === key) queue.current.quality = rating;
-});
-
-const queueSource = (item) => ({ rotation: turns * 90, key: item.key, id: item.id, face: item.face, mode: item.mode, reasons: item.reasons });
 
 function showQueueStats(s) {
   if (!s) return;
+  $("q-start").disabled = !s.total;
+  if (s.repeat) {
+    const { saved, target, cannot_tell: unsure } = s.repeat;
+    $("q-stats").textContent = target
+      ? `Blind repeats: ${saved} of ${target} saved` + (unsure ? ` · ${unsure} cannot tell` : "")
+      : "No evaluation labels to repeat yet (random queue or held-out faces).";
+    return;
+  }
   if (!s.total) {
     $("q-stats").textContent = "No measured dataset faces found (data/pose/results.csv).";
-    $("q-start").disabled = true;
     return;
   }
   if (s.review_count != null) {
@@ -946,208 +952,29 @@ function showQueueStats(s) {
     `${s.remaining.toLocaleString()} of ${s.total.toLocaleString()} faces left`;
 }
 
-async function fetchQueue(n = 20) {
+async function fetchStats() {
   const mode = settings.queueMode;
-  const res = await fetch(`/api/queue?mode=${mode}&n=${n}`);
+  const res = await fetch(`/api/queue?mode=${mode}&n=0`);
   const out = await res.json();
   if (!res.ok) throw new Error(out.error || res.statusText);
   if (mode === settings.queueMode) showQueueStats(out.stats);
-  return out.items;
 }
+const showStats = () => fetchStats().catch((err) => { $("q-stats").textContent = `Queue unavailable: ${err.message}`; });
 
-function iou(a, b) {
-  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
-  const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-  if (w <= 0 || h <= 0) return 0;
-  const area = (r) => (r[2] - r[0]) * (r[3] - r[1]);
-  return (w * h) / (area(a) + area(b) - w * h);
-}
-
-// Keep only one detector request ahead, so the current upload stays in the server cache.
-async function prepareItem(item) {
-  const res = await fetch(`/image/${item.id}`);
-  if (!res.ok) throw new Error(`image #${item.id} not found`);
-  return analyzeImage(await res.blob(), item.file);
-}
-
-async function nextQueueItem(retry = false) {
-  if (queue.loading || saving) return;
-  const token = ++generation;
-  queue.loading = true;
-  queue.matched = false;
-  if (!retry) queue.current = null;
-  renderQueue();
-  try {
-    if (!retry && !queue.items.length) {
-      const items = await fetchQueue();
-      if (token !== generation) return;
-      queue.items = items;
-    }
-    const item = retry ? queue.current : queue.items.shift();
-    if (!item) {
-      setStatus("No more faces match this queue.");
-      leaveQueue();
-      return;
-    }
-    queue.current = item;
-    quality.show(null);
-    state.result = state.image = null;
-    renderFaceList();
-    selectFace(-1);
-    $("note").value = "";
-    renderQueue();
-    setStatus(`Loading #${item.id} ...`);
-    const pending = queue.pending;
-    queue.pending = null;
-    const data = await (pending?.item === item ? pending.promise : prepareItem(item));
-    if (token !== generation) return;
-    if (data.error) throw data.error;
-    let best = -1, bestIou = item.mode === "random" ? 0.3 : 0.5;
-    data.result.faces.forEach((f, i) => {
-      const v = iou(f.bbox, item.bbox);
-      if (v > bestIou) { bestIou = v; best = i; }
-    });
-    queue.index = best;
-    displayImage(data, best);
-    queue.matched = best >= 0;
-    if (queue.matched) quality.show(item.key, item.quality);
-    if (queue.matched && item.correction) { setAdjusted(item.correction); setConfidence(item.human_confidence); }
-    if (!queue.matched) setStatus(`#${item.id}: face match uncertain. Retry or stop.`, true);
-    const next = queue.items[0];
-    if (next) queue.pending = { item: next, promise: prepareItem(next).catch(error => ({ error })) };
-  } catch (err) {
-    if (token === generation) setStatus(`Queue error: ${err.message}. Try again.`, true);
-  } finally {
-    if (token === generation) {
-      queue.loading = false;
-      renderQueue();
-    }
-  }
-}
-
-function leaveQueue() {
-  quality.show(null);
-  generation++;
-  Object.assign(queue, { current: null, matched: false, loading: false, pending: null, items: [] });
-  renderFaceList();
-  renderQueue();
-}
-
-function renderQueue() {
-  const item = queue.current;
-  $("q-mode").value = settings.queueMode;
-  $("q-idle").hidden = Boolean(item);
-  $("q-active").hidden = !item;
-  const busy = queue.loading || saving;
-  $("quality").inert = busy;
-  const confidence = $("angle-confidence");
-  if (item) $("queue-confidence").appendChild(confidence);
-  else $("note").before(confidence);
-  confidence.hidden = !currentFace() || Boolean(item && !queue.matched);
-  confidence.inert = busy;
-  $("orientation").inert = busy;
-  $("orientation").hidden = !state.result;
-  $("q-start").disabled = busy;
-  $("q-stop").disabled = saving;
-  const direct = item?.mode === "direct";
-  $("q-mode").hidden = direct;
-  $("q-stats").hidden = direct;
-  $("q-mode").disabled = busy || direct;
-  $("q-save").textContent = direct ? "Save review" : "Save & next";
-  $("q-skip").hidden = direct;
-  $("q-remove").disabled = busy;
-  $("q-remove").textContent = direct ? "Remove face (X)" : "Remove & next (X)";
-  $("q-effect").textContent = item?.mode === "random" ? "Test set only. These labels stay separate."
-    : direct ? "Review the original, unmirrored face. Saving updates this reference in the browser."
-    : "Saving updates matching browser references. Skip leaves the estimate unchanged.";
-  $("q-save").disabled = busy || !queue.matched;
-  $("q-skip").disabled = busy;
-  $("q-retry").hidden = busy || queue.matched;
-  $("save-row").hidden = Boolean(item) || busy;
-  $("adjust-panel").inert = busy;
-  canvas.style.pointerEvents = busy ? "none" : "";
-  if (!item) return;
-  const chips = item.reasons.length
-    ? item.reasons.map((r) => `<span class="chip ok">${escapeHtml(r)}</span>`)
-    : [`<span class="chip">${item.mode === "random" ? "random pick" : "low priority"}</span>`];
-  const who = [item.artist, item.characters].filter(Boolean).join(" · ");
-  $("q-item").innerHTML =
-    `<a href="https://danbooru.donmai.us/posts/${item.id}" target="_blank" rel="noopener">#${item.id}</a>` +
-    `<span class="hint" style="margin:0">face ${item.face + 1}</span>${chips.join("")}` +
-    (who ? `<div class="who" title="${escapeHtml(who)}">${escapeHtml(who)}</div>` : "");
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
-const removal = removals(key => {
-  $("q-saved").textContent = "Restored #" + key.split("_")[0];
-  fetchQueue(0).catch(() => {});
-}, message => setStatus(message, true));
-
-async function finishItem(skip, remove = false) {
-  if (!queue.current || queue.loading || saving || (!skip && !queue.matched)) return;
-  const token = generation;
-  const current = queue.current;
-  if (skip && !remove && current.mode === "direct") return;
-  queue.loading = true;
-  renderQueue();
-  try {
-    if (quality.busy && !(await quality.wait())) return;
-    if (token !== generation) return;
-    if (remove) {
-      if (!(await removal.change(current.key, true))) return;
-    } else if (skip) {
-      await postJson("/api/skip", { source: queueSource(queue.current), note: $("note").value.trim() });
-    } else if (!(await saveLabel($("q-save")))) return;
-    if (token !== generation) return;
-    queue.loading = false;
-    $("q-saved").textContent = remove ? `Removed #${current.id} · face ${current.face+1}` : skip ? `Skipped #${current.id}` : `Saved #${current.id} · face ${current.face + 1}`;
-    if (current.mode === "direct") {
-      state.result = state.image = null;
-      selectFace(-1);
-      $("empty").hidden = false;
-      $("stage-tools").hidden = true;
-      leaveQueue();
-      setStatus(remove ? "Removed from references." : "Review saved. Return to the reference browser to see your correction.");
-      history.replaceState(null, "", location.pathname);
-      return;
-    }
-    fetchQueue(0).catch(() => {});
-    await nextQueueItem();
-  } catch (err) {
-    if (token === generation) setStatus(`Could not ${remove ? "remove" : "skip"}: ${err.message}`, true);
-  } finally {
-    if (token === generation) queue.loading = false;
-    renderQueue();
-  }
-}
-
-$("q-start").onclick = () => nextQueueItem();
-$("q-retry").onclick = () => nextQueueItem(true);
-$("q-save").onclick = () => finishItem(false);
-$("q-remove").onclick = () => finishItem(true, true);
-$("q-skip").onclick = () => finishItem(true);
-$("q-stop").onclick = leaveQueue;
+const reviewPage = (query) => { location.href = "train.html?" + query; };
+$("q-mode").value = settings.queueMode;
+$("q-start").onclick = () => reviewPage("queue=" + encodeURIComponent(settings.queueMode));
 $("q-mode").addEventListener("change", (e) => {
   settings.queueMode = e.target.value;
   saveSettings();
-  queue.pending = null;
-  queue.items = [];  // the current face stays; the next one comes from the new mode
-  fetchQueue(0).catch(() => {});
+  showStats();
 });
 
-// Keyboard: nudge the pose anywhere; Enter / S only while labeling the queue.
+// Keyboard: nudge the pose of the face on screen.
 window.addEventListener("keydown", (e) => {
-  if (queue.loading || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (detecting || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t.matches("input[type=text], input[type=number], input[type=search], select, textarea")) return;
-  if (queue.current && e.key.toLowerCase() === "x") {
-    e.preventDefault();
-    if (!e.repeat) finishItem(true, true);
-    return;
-  }
   if (e.shiftKey && /^Digit[0-9]$/.test(e.code) && currentFace()) {
     e.preventDefault();
     if (!e.repeat) setConfidence(Number(e.code.slice(-1)) || 10);
@@ -1164,7 +991,6 @@ window.addEventListener("keydown", (e) => {
     if (!e.repeat) rotateImage(e.key === "[" ? -1 : 1);
     return;
   }
-  if (queue.current && queue.matched && quality.shortcut(e)) return;
   if (t.matches("input[type=range]") && e.key.startsWith("Arrow")) return; // the slider handles it
   if (t.matches("button, a") && (e.key === "Enter" || e.key === " ")) return; // native click
 
@@ -1185,37 +1011,21 @@ window.addEventListener("keydown", (e) => {
   } else if (key === "r" && currentFace()) {
     e.preventDefault();
     resetPose();
-  } else if (key === "Enter" && queue.current) {
-    e.preventDefault();
-    if (!e.repeat) finishItem(false);
-  } else if (key === "s" && queue.current) {
-    e.preventDefault();
-    if (!e.repeat) finishItem(true);
   }
 });
 
-renderQueue();
-fetchQueue(0).catch((err) => { $("q-stats").textContent = `Queue unavailable: ${err.message}`; });
+renderBusy();
+showStats();
 
 syncStyleControls();
 rebuildConstruction();
 resetCamera();
 redraw();
 
-async function startReview() {
+// Old links into the checker's own queue: the same faces, on the training page.
+{
   const params = new URLSearchParams(location.search);
   const key = params.get("review");
-  if (key && /^\d+_\d+$/.test(key)) {
-    const token = generation;
-    const response = await fetch("/api/review/" + key);
-    const item = await response.json();
-    if (generation !== token) return;
-    if (!response.ok) throw new Error(item.error);
-    queue.items = [item];
-    await nextQueueItem();
-  } else if (params.get("queue") === "clear") {
-    settings.queueMode = "clear";
-    await nextQueueItem();
-  }
+  if (key && /^\d+_\d+$/.test(key)) reviewPage("review=" + key);
+  else if (params.get("queue")) reviewPage("queue=" + encodeURIComponent(params.get("queue")));
 }
-startReview().catch(err => setStatus(err.message, true));

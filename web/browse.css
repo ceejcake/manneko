@@ -220,6 +220,22 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 .tag-filters { display: flex; flex-direction: column; gap: 10px; }
 .checks { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 12px; }
 .checks legend { padding: 0; margin-bottom: 7px; font-size: 13px; color: var(--tint-ink-2); }
+/* Expressions: a select-looking summary that opens a checkbox list in place, under it. */
+.multi > summary { list-style: none; display: flex; align-items: center; color: var(--ink); }
+.multi > summary::-webkit-details-marker { display: none; }
+.multi-value { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.multi[open] > summary { background-image: linear-gradient(135deg, transparent 50%, currentColor 50%), linear-gradient(45deg, currentColor 50%, transparent 50%); }
+.multi-list {
+  display: flex; flex-direction: column; gap: 14px;
+  border: var(--rule) solid var(--ink); border-top: 0;
+  background: var(--paper-hi); color: var(--ink); padding: 12px 10px;
+}
+.multi-list .checks legend { color: var(--ink-2); }
+.multi-clear {
+  align-self: flex-start; border: var(--rule) solid var(--ink); background: transparent; color: var(--ink);
+  font: 600 12.5px var(--face-ui); padding: 5px 10px; cursor: pointer;
+}
+.multi-clear:hover { background: var(--ink); color: var(--paper); }
 .select, .field input[type=search] {
   height: 36px; width: 100%;
   border: var(--rule) solid var(--ink); border-radius: 0;

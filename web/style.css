@@ -185,9 +185,6 @@ aside {
   font: inherit;
   font-size: 12px;
 }
-#q-item { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#q-item a { color: var(--accent); text-decoration: none; }
-#q-item .who { color: var(--muted); font-size: 12px; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 kbd {
   font: 11px ui-monospace, monospace;
   background: var(--panel-2);
@@ -201,12 +198,8 @@ kbd {
 #overlay.dragging { cursor: grabbing; }
 #overlay[data-hover="move"] { cursor: move; }
 
-#quality {border-block:1px solid var(--border); padding:10px 0; margin:6px 0}
-.quality-title, .quality-options {display:flex; align-items:center; justify-content:space-between; gap:5px}
+.quality-title {display:flex; align-items:center; justify-content:space-between; gap:5px}
 .quality-title {font-weight:600; margin-bottom:7px; min-height:24px}
-.quality-options button {flex:auto; white-space:nowrap; padding:6px 5px!important}
-.quality-options [aria-pressed=true] {background:#274663; border-color:var(--accent); color:white}
-#quality .hint {min-height:16px}
 
 #orientation {position:absolute; left:12px; top:12px; display:flex; gap:5px; align-items:center;
   max-width:calc(100% - 24px); flex-wrap:wrap; padding:6px; border-radius:8px; background:#121418e6}
@@ -227,7 +220,5 @@ kbd {
 #angle-confidence .hint {display:flex;justify-content:space-between}
 #confidence-value {color:var(--text)}
 
-.remove-row {margin-top:8px}
 .remove-face {color:#ffac9c}
 .remove-face:hover {border-color:#ffac9c}
-.undo-remove {margin:4px 0}

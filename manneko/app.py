@@ -32,7 +32,12 @@ import cv2
 import numpy as np
 
 from manneko.pose import estimate_pose as ep
+from manneko.pose import repeats
+from manneko.train_page import TrainPage
+from manneko.pose import yaw_calibration
+from manneko.pipeline.hq import source_index
 from manneko.pipeline.layout import excluded_ids
+from manneko.pipeline.haruka import expression_index
 from manneko import ROOT
 
 WEB_DIR = ROOT / "web"
@@ -52,10 +57,11 @@ CONTENT_TYPES = {
 class PoseService:
     def __init__(self, detector, template: dict, min_score: float, min_face_score: float,
                  focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None,
-                 turns=False):
+                 turns=False, fusion_sources=None):
         # network: (model, device) from pose_net.load_model, or None for the solver alone.
         # turns: also look for upside-down and sideways faces (estimate_pose --turns).
         self.network = network
+        self.fusion_sources = fusion_sources or {}
         self.turns = turns
         self.adaptive = adaptive
         self.robust = robust
@@ -147,7 +153,8 @@ class PoseService:
             face_turns.append(turn)
 
         if self.network is not None and out:
-            self._combine(img, out, face_turns if any(face_turns) else None)
+            self._combine(img, out, face_turns if any(face_turns) else None,
+                          adaptive_origin=self.fusion_sources.get(Path(filename).stem))
 
         return {
             "sha1": sha1,
@@ -158,7 +165,7 @@ class PoseService:
             "faces": out,
         }
 
-    def _combine(self, img, entries, face_turns=None) -> None:
+    def _combine(self, img, entries, face_turns=None, *, adaptive_origin=None) -> None:
         """Second opinion from the pose network, then one combined pose per face (pose_fusion).
 
         The combined angles replace entry["pose"]'s yaw/pitch/roll, so the checker starts from
@@ -186,15 +193,19 @@ class PoseService:
                 from manneko.pose import pose_v4
                 angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
             else:
-                rots, gaps = pose_net.predict(model, crops, device,
-                                              turn_deg=None if face_turns is None else np.array(face_turns))
+                rots, gaps, agreement = pose_net.predict(
+                    model, crops, device, for_fusion=True,
+                    multiview=CALIBRATION.multiview if CALIBRATION else None,
+                    turn_deg=None if face_turns is None else np.array(face_turns))
                 angles = pose_net.matrix_to_angles_np(rots)
         for i, (e, row, net, gap) in enumerate(zip(entries, rows, angles, gaps)):
             solver = e["pose"]
             if USE_V4:
                 fused = pose_fusion.fuse_v4(row, net, gap, e["det_score"], turns[i], support[i])
             else:
-                fused = pose_fusion.fuse(row, net, gap, det_score=e["det_score"])
+                fused = pose_fusion.fuse(row, net, gap, det_score=e["det_score"],
+                                         agreement_net=agreement[i] if agreement is not None else None,
+                                         adaptive_origin=adaptive_origin)
             e["network"] = dict(zip(AXES, (float(v) for v in net)), flip_gap=float(gap))
             e["combined"] = {k: fused[k] for k in ("conf", "source", "gap", "reasons")}
             if solver is None:
@@ -202,7 +213,9 @@ class PoseService:
                 e["pose"] = {"rel_error": None, "ambiguous": False, "n_points": len(e["points"]), "R": None, "t": None}
             e["pose"].update({k: fused[k] for k in AXES})
 
-    def save_label(self, payload: dict, verified_image=None) -> int:
+    def save_label(self, payload: dict, verified_image=None, estimator=None) -> int:
+        """estimator: what "predicted" came from when it was not a live estimate of this server
+        (the training page starts from the library's saved angles)."""
         confidence = payload.get("human_confidence")
         if confidence is not None and (type(confidence) is not int or not 1 <= confidence <= 10):
             raise ValueError("Angle confidence must be a whole number from 1 to 10.")
@@ -217,6 +230,19 @@ class PoseService:
         if ext not in ep.IMAGE_EXTS:
             ext = ".png"
 
+        named = estimator
+        estimator = "solver"
+        if named:
+            estimator = named
+        elif self.network:
+            estimator = "solver+network-v4" if USE_V4 else "solver+network"
+            if CALIBRATION:
+                estimator = f"solver+network-{CALIBRATION.checkpoint}"
+                if CALIBRATION.multiview:
+                    estimator += "-multi"
+                if CALIBRATION.adaptive_fusion:
+                    estimator += "-adaptive"
+
         record = {
             "sha1": sha1,
             "filename": filename,
@@ -226,7 +252,7 @@ class PoseService:
             "predicted": payload.get("predicted"),
             "template_id": self.template_id,
             # What "predicted" came from: the label starts there, so it leans toward it.
-            "estimator": ("solver+network-v4" if USE_V4 else "solver+network") if self.network else "solver",
+            "estimator": estimator,
             "adaptive": self.adaptive,
             "weighted": self.weighted,
             "robust": self.robust,
@@ -258,8 +284,26 @@ def fitted_rows(path):
                 if all(r[k] for k in ("yaw", "pitch", "roll"))}
 
 
+def match_rounded_boxes(poses, rows):
+    """Resolve one-pixel rounding differences between Danbooru exports in the browser."""
+    by_face = {}
+    for (file, face, box), pose in poses.items():
+        key = file, face
+        # Never choose between different boxes under the same ID.
+        by_face[key] = None if key in by_face else (box, pose)
+    for row in rows:
+        key = row["file"], row["face"]
+        box = row["bbox"]
+        match = by_face.get(key)
+        if match and (*key, box) not in poses:
+            a, b = box.split(), match[0].split()
+            if len(a) == len(b) == 4 and all(abs(float(x) - float(y)) <= 1 for x, y in zip(a, b)):
+                poses[(*key, box)] = match[1]
+
+
 SOLVER_ONLY = False  # --solver-only: ignore data/pose_v2 and use the landmark solver's table
 USE_V4 = False
+CALIBRATION = None
 
 
 def image_directory(data_dir):
@@ -278,7 +322,8 @@ def template_file(data_dir):
 def fitted_path(data_dir, enabled):
     """The pose table to read: the combined solver + network table when it exists (fuse_pose.py),
     otherwise the fitted-template solver table."""
-    combined = data_dir / ("pose_v4" if USE_V4 else "pose_v2") / "results.csv"
+    folder = CALIBRATION.folder if CALIBRATION else "pose_v4" if USE_V4 else "pose_v2"
+    combined = data_dir / folder / "results.csv"
     if enabled and not SOLVER_ONLY and combined.exists():
         return combined
     if enabled and template_file(data_dir) is not None:
@@ -376,16 +421,6 @@ def assess_pose(row):
         score -= 15
         reasons.append("Weak face detection")
     return max(0, round(score)), reasons
-
-
-def source_index(data_dir) -> dict:
-    """Image id -> where it came from (pixiv, osu, twitter: sources.csv of a local library).
-    A library without sources.csv is the Danbooru one."""
-    path = data_dir / "sources.csv"
-    if not path.exists():
-        return {}
-    with path.open(encoding="utf-8") as fh:
-        return {r["id"]: r.get("source") or "" for r in csv.DictReader(fh)}
 
 
 def quality_predictions(data_dir) -> dict:
@@ -507,6 +542,7 @@ class RefLibrary:
                 predicted = quality_predictions(self.data_dir)
                 sources = source_index(self.data_dir)
                 post_tags = post_tag_index(self.data_dir)
+                faces = expression_index(self.data_dir)   # Haruka tags -> expression keys
                 reviewed = set()
                 if USE_V4:
                     # Keep corrected v2 profiles even if v4 confidence falls below the cutoff.
@@ -521,6 +557,9 @@ class RefLibrary:
                         if image_id == int(r["id"]) and same_face(box, list(map(float, r["bbox"].split()))):
                             reviewed.add((r["file"], r["face"], r["bbox"]))
                 rows.extend(profile_references(self.data_dir, poses, rows, reviewed))
+                # A face whose box is a pixel off the table's (466 Danbooru faces) is the same face:
+                # without this it would keep final.csv's older angles instead of the table's.
+                match_rounded_boxes(poses, rows)
                 # comic pages, collages, photos (layout.csv; Haruka tags decide where present).
                 # tags_haruka.csv is not in the reload check: it grows every second while tagging.
                 excluded = excluded_ids(self.data_dir)
@@ -560,6 +599,8 @@ class RefLibrary:
                             "url": r.get("url", ""),
                             # None when the post's tags were never looked up; "" when it has none we keep.
                             "tags": post_tags.get(int(r["id"])),
+                            # Expression keys (haruka.EXPRESSIONS); None when Haruka never tagged it.
+                            "expr": faces.get(int(r["id"])),
                         }
                     except (KeyError, ValueError):
                         continue
@@ -699,7 +740,7 @@ def balanced_review(ordered):
 
 
 class LabelQueue:
-    """Dataset faces to label next, for the pose checker's queue mode.
+    """Dataset faces to label next, for the review page's queues (train_page.py).
 
     "hard":   faces the estimate is most likely wrong about (ambiguous, bad fit, PnP and the
               2D check disagree, no pose) or that sit at rarely covered angles, spread
@@ -707,7 +748,7 @@ class LabelQueue:
     "random": a fixed shuffled order, for an unbiased test set to measure accuracy on.
     """
 
-    MODES = ("hard", "random", "uncertain", "clear")
+    MODES = ("hard", "random", "uncertain", "clear", "repeat")
     MIN_FACE_SCORE = 0.7
     ARTIST_PENALTY = 0.4  # each face already picked from an artist lowers the next one's score
 
@@ -725,6 +766,8 @@ class LabelQueue:
         self._mtime = None
         self._faces: dict[str, dict] = {}
         self._random_order: list[str] = []
+        # Libraries whose evaluation faces the blind repeat queue draws from (--repeat-also adds more).
+        self.repeat_libraries = [repeats.Library(label_dir.name, data_dir, label_dir)]
 
     def _load(self) -> dict[str, dict]:
         """All measured dataset faces with a priority score, reloaded when results.csv changes."""
@@ -935,9 +978,20 @@ class LabelQueue:
         skipped = {(r.get("source") or {}).get("key") for r in self._read_jsonl(self.skips_path)}
         return labeled, skipped - {None}
 
+    def _repeat_library(self, name):
+        for lib in self.repeat_libraries:
+            if lib.name == name:
+                return lib
+        raise ValueError("Unknown repeat library.")
+
     def next(self, mode: str, n: int) -> dict:
         if mode not in self.MODES:
             raise ValueError(f"Unknown queue mode {mode!r}.")
+        if mode == "repeat":
+            # Progress only: the training page lists the faces (train_page.py), blind.
+            with self._lock:
+                stats = repeats.plan(self.repeat_libraries)[1]
+            return {"items": [], "stats": {"repeat": stats, "total": stats["target"]}}
         with self._lock:
             faces = self._load()
             labeled, skipped = self._done()
@@ -1009,6 +1063,8 @@ class LabelQueue:
 
 
 def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
+    train = TrainPage(service, queue)
+
     class Handler(BaseHTTPRequestHandler):
         def log_request(self, code="-", size="-"):
             if str(getattr(code, "value", code)).startswith(("4", "5")):
@@ -1081,6 +1137,20 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                     else:
                         self._send_picture(data, "image/jpeg")
                     return
+                # The training page (web/train.html), asking this PC instead of the site's Worker.
+                if route == "/api/pack":
+                    try:
+                        self._json(HTTPStatus.OK, train.pack(parse_qs(self.path.partition("?")[2])))
+                    except ValueError as e:
+                        self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
+                    return
+                if m := re.fullmatch(r"/img/((?:repeat/)?[\w.-]+/\d+_\d+\.jpg)", route):
+                    data = train.image(m.group(1))
+                    if data is None:
+                        self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
+                    else:
+                        self._send_picture(data, "image/jpeg")
+                    return
                 if m := re.fullmatch(r"/image/(\d+)", route):
                     found = library.image(int(m.group(1)))
                     if found is None:
@@ -1107,6 +1177,8 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                     filename = unquote(self.headers.get("X-Filename") or "upload.png")
                     filename = re.sub(r"[\\/:*?\"<>|]", "_", filename)[:200]
                     self._json(HTTPStatus.OK, service.analyze(self._read_body(), filename))
+                elif self.path == "/api/save":
+                    self._json(HTTPStatus.OK, train.save(json.loads(self._read_body())))
                 elif self.path == "/api/quality":
                     self._json(HTTPStatus.OK, queue.rate_quality(json.loads(self._read_body())))
                 elif self.path == "/api/aspects":
@@ -1118,9 +1190,6 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                     verified_image = queue.validate_review(payload)
                     count = service.save_label(payload, verified_image)
                     self._json(HTTPStatus.OK, {"count": count})
-                elif self.path == "/api/skip":
-                    count = queue.skip(json.loads(self._read_body()))
-                    self._json(HTTPStatus.OK, {"skipped": count})
                 else:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint"})
             except ValueError as e:
@@ -1163,7 +1232,10 @@ def main() -> None:
     ap.add_argument("--robust", action="store_true", help="reduce influence of inconsistent landmarks")
     ap.add_argument("--weighted", action="store_true", help="refine live poses with landmark confidence")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--v4", action="store_true", help="use the separate v4 library and live estimator")
+    preview = ap.add_mutually_exclusive_group()
+    preview.add_argument("--v4", action="store_true", help="use the separate v4 library and live estimator")
+    preview.add_argument("--calibrated", nargs="?", const="shared", choices=yaw_calibration.PROFILES,
+                         help="preview the matching calibrated table and model")
     ap.add_argument("--solver-only", action="store_true",
                     help="browser angles from the landmark solver alone (ignore data/pose_v2)")
     ap.add_argument("--no-network", action="store_true",
@@ -1185,15 +1257,28 @@ def main() -> None:
     ap.add_argument("--no-detector", action="store_true",
                     help="skip loading the detector (reference browser only; starts instantly)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
+    ap.add_argument("--repeat-also", action="append", default=[], metavar="DATA=LABELS",
+                    help="another library whose evaluation faces join the training page's blind repeat queue (repeatable), "
+                         "e.g. data=labels")
     ap.add_argument("--turns", action="store_true",
                     help="also find upside-down and sideways faces (detect at 0/90/180/270 degrees)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
-    global SOLVER_ONLY, USE_V4, LABEL_DIR, NET_NAME
+    global SOLVER_ONLY, USE_V4, CALIBRATION, LABEL_DIR, NET_NAME
     SOLVER_ONLY = args.solver_only
     LABEL_DIR = args.labels
     NET_NAME = args.net
+    CALIBRATION = yaw_calibration.PROFILES.get(args.calibrated)
+    if CALIBRATION:
+        if SOLVER_ONLY or args.original or args.template or args.net != "pose_net":
+            ap.error("--calibrated selects its own model and requires the fitted template and combined poses")
+        if not (args.data / CALIBRATION.folder / "results.csv").is_file():
+            ap.error(f"Run python -m manneko.pose.fuse_pose --calibrated {args.calibrated} for this library first")
+        if not args.no_detector and not args.no_network:
+            NET_NAME = CALIBRATION.checkpoint
+            if not (ROOT / "models/pose_net" / (NET_NAME + ".pt")).is_file():
+                ap.error("Run python -m manneko.pipeline.hq calibrate first")
     if NET_NAME != "pose_net" and not (ROOT / "models" / "pose_net" / (NET_NAME + ".pt")).exists():
         print(f"models/pose_net/{NET_NAME}.pt not found; using pose_net.", flush=True)
         NET_NAME = "pose_net"
@@ -1225,11 +1310,21 @@ def main() -> None:
         detector = create_detector(args.detector, device=device)
         network = load_network(device) if not (args.no_network or args.solver_only) else None
 
-    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale, weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network,
-                          turns=args.turns)
+    fusion_sources = source_index(args.data) if network and CALIBRATION and CALIBRATION.adaptive_fusion else None
+    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale,
+                          weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network,
+                          turns=args.turns, fusion_sources=fusion_sources)
     library = RefLibrary(args.data.resolve(), fitted)
     queue = LabelQueue(args.data.resolve(), LABEL_DIR, fitted)
     queue.library = library
+    for pair in args.repeat_also:
+        data, _, labels = pair.partition("=")
+        if not labels or not Path(labels).is_dir():
+            ap.error(f"--repeat-also expects DATA=LABELS with an existing labels folder, got {pair!r}")
+        name = Path(labels).resolve().name
+        if any(lib.name == name for lib in queue.repeat_libraries):
+            ap.error(f"--repeat-also: two label folders are both named {name!r}")
+        queue.repeat_libraries.append(repeats.Library(name, Path(data).resolve(), Path(labels).resolve()))
     # On Windows, SO_REUSEADDR lets several servers bind the same port and an old one keeps
     # answering requests, so turn it off there and fail loudly instead.
     ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"

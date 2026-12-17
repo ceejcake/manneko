@@ -2,6 +2,10 @@
 // picked ahead of time on the PC (deploy/manneko/train_pack.py). Answers wait in localStorage
 // until the Worker has them, so a dropped connection (a plane's wifi) loses nothing; the PC
 // imports them later (deploy/manneko/train_import.py).
+//
+// The same page is every pose correction on the PC: manneko.app answers api/pack, api/save and
+// img/ itself (manneko/train_page.py), builds the queue on request and writes each answer
+// straight into the label files. Such a queue says so in pack.local.
 import * as THREE from "three";
 import { anglesToR, buildLoomis, disposeGroup, headMeshReady, makeHead3D, matMul, rad, rotZ, setHeadPose } from "./head.js";
 
@@ -46,7 +50,8 @@ function answer(a) {
   persist();
   syncNote();
   clearTimeout(retryTimer);
-  retryTimer = setTimeout(flush, 1200);  // a few answers go together
+  if (pack?.local) flush();                    // this PC: in the label files at once
+  else retryTimer = setTimeout(flush, 1200);   // a few answers go together
 }
 
 async function flush() {
@@ -62,10 +67,12 @@ async function flush() {
                                           body: JSON.stringify(state.pending) });
     if (res.status === 401) { showLogin(); throw new Error("signed out"); }
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const said = await res.json().catch(() => ({}));
     for (const a of state.pending.answers) {
       if (a.undo) delete serverDone[a.key];
       else serverDone[a.key] = a;
     }
+    if (pack?.local) saidLocally(said, state.pending.answers);
     state.pending = null;
     persist();
     retryDelay = 2000;
@@ -139,6 +146,7 @@ function progressNotes() {
 
 function tallies() {
   progressNotes();
+  if (pack.local) return void ($("a-tally").textContent = pack.local.tally || "");
   const count = (items) => items.filter((i) => isDone(i.key)).length;
   const kept = Object.values({ ...serverDone, ...state.answered }).filter((a) => a === "good" || a?.rating === "good").length;
   $("q-tally").textContent = `${count(pack.items).toLocaleString()} of ${pack.items.length.toLocaleString()} rated · ${kept} kept · queue made ${pack.made}`;
@@ -161,12 +169,55 @@ function preload(names) {
 
 function current(tab) { return history[tab][at[tab]] || null; }
 
+// This PC only: the queue is built on request, a few faces at a time, so ask for more before it
+// runs out. Faces already shown or waiting here are left out of what comes back.
+let refilling = false, drained = false;
+const packUrl = () => "api/pack" + location.search;
+async function refill() {
+  if (refilling || drained || pack.local.queue === "direct") return;
+  refilling = true;
+  try {
+    for (let i = 0; i < 40 && (sending || state.pending || state.outbox.length); i++) {
+      await flush();   // what was answered must be in the label files before asking again
+      if (sending || state.pending) await new Promise((r) => setTimeout(r, 150));
+    }
+    const res = await fetch(packUrl(), { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const have = new Set([...history.a, ...queues.a].map((i) => i.key));
+    const fresh = data.pack.angles.filter((i) => !have.has(i.key));
+    pack.local = data.pack.local;
+    drained = !fresh.length;
+    pack.angles.push(...fresh);
+    queues.a.push(...fresh);
+  } catch { /* offline: the next answer tries again */ } finally {
+    refilling = false;
+  }
+  if (!current("a") && queues.a.length) { at.a = history.a.length - 1; advance("a"); }
+  else render("a");
+}
+
+// What this PC's server said about the answers it just saved.
+function saidLocally(said, answers) {
+  const el = $("a-result");
+  el.classList.toggle("warn", Boolean(said.left_out?.length));
+  el.textContent = said.note || "";
+  if (said.tally) pack.local.tally = said.tally;
+  if (pack) tallies();
+  if ("BroadcastChannel" in window) {   // an open reference browser shows the correction at once
+    const reviews = new BroadcastChannel("face-reviews");
+    for (const a of answers) reviews.postMessage(a.key.split(":").pop());
+    reviews.close();
+  }
+}
+
 function advance(tab) {
   if (at[tab] < history[tab].length - 1) at[tab]++;
   else {
     const next = queues[tab].shift();
     if (next) { history[tab].push(next); at[tab] = history[tab].length - 1; }
     else at[tab] = history[tab].length;      // past the end: nothing left
+    if (tab === "a" && pack.local && queues.a.length <= 2) refill();
   }
   queues[tab].slice(0, AHEAD).forEach((i) => preload([i.crop, i.whole]));
   render(tab);
@@ -339,6 +390,7 @@ let view = 0;
 let headShown = true;
 let shownAngle = null;                   // the face the head and sliders were last set for
 let confidence = null;                   // 1..10, optional, like the pose checker's "My angle confidence"
+let askedUntouched = false;              // a blind head still facing front: probably a slip, so Save asks once
 
 const scale = $("conf-scale");
 for (let n = 1; n <= 10; n++) {
@@ -385,17 +437,26 @@ const toPicture = (screenPose) => turned(screenPose, -view);
 window.__trainPose = { turned, rToAngles };   // for checking the conversion in a console
 
 const wrap = (v, limit) => (limit === 180 ? ((((v + 180) % 360) + 360) % 360) - 180 : Math.max(-limit, Math.min(limit, v)));
-let wasScreen = { yaw: 0, pitch: 0, roll: 0 };   // the estimate, as it looks with the picture turned
+// A blind item (a repeat label, this PC only) carries no estimate but its roll, if that: the
+// picture stands upright and the head starts facing front, so nothing on screen says which way
+// the head was turned before. firstPose: where the head starts, in the picture's own angles.
+const firstPose = (item) => item.pose || { yaw: 0, pitch: 0, roll: item.roll || 0 };
+const still = (p) => Math.abs(p.yaw) < 0.05 && Math.abs(p.pitch) < 0.05;   // not turned yet
+let wasScreen = null;   // the estimate, as it looks with the picture turned; null for a blind item
 function setView(t, item) {
   view = ((((t + 180) % 360) + 360) % 360) - 180;
-  if (item) wasScreen = toScreen(item.pose);
+  if (item) wasScreen = item.pose ? toScreen(item.pose) : null;
 }
 function setPose(p) {
   pose = { yaw: wrap(p.yaw, 180), pitch: wrap(p.pitch, 90), roll: wrap(p.roll, 180) };
   const item = current("a");
+  if (askedUntouched && !still(pose)) {   // the head moved: the question is answered
+    askedUntouched = false;
+    $("a-result").textContent = "";
+  }
   for (const k of AXES) {
     $(`s-${k}`).value = pose[k];
-    const was = item ? wasScreen[k] : null;
+    const was = item && wasScreen ? wasScreen[k] : null;
     $(`o-${k}`).innerHTML = `${Math.round(pose[k])}°` + (was != null && Math.round(was) !== Math.round(pose[k]) ? `<span class="was">was ${Math.round(was)}°</span>` : "");
   }
   draw();
@@ -427,8 +488,10 @@ function renderAngles() {
   if (!item) {
     $("a-img").hidden = true; headView.hidden = true; $("a-badge").hidden = true;
     note.hidden = false;
-    note.textContent = "All faces in this queue are reviewed. Make a new queue on the PC (train_pack.py).";
+    note.textContent = !pack.local ? "All faces in this queue are reviewed. Make a new queue on the PC (train_pack.py)."
+      : refilling ? "Loading…" : pack.local.empty;
     $("a-meta").textContent = "";
+    if (pack.local) tallies();
     return;
   }
   note.hidden = true;
@@ -439,14 +502,19 @@ function renderAngles() {
   if (item !== shownAngle) {   // a new face: start from its estimate (or what you saved); a resize keeps your turn
     shownAngle = item;
     const prior = state.answered[item.key];
-    setView(prior?.view ?? -item.pose.roll, item);   // the estimated roll undone: the face stands upright
-    setPose(toScreen(prior?.label || item.pose));
-    setConfidence(prior?.confidence ?? null);
+    // The estimated roll undone: the face stands upright. item.start: the label a face of the
+    // reference browser already has, to revise.
+    setView(prior?.view ?? -firstPose(item).roll, item);
+    setPose(toScreen(prior?.label || item.start || firstPose(item)));
+    setConfidence(prior?.confidence ?? item.confidence ?? null);
+    askedUntouched = false;
+    $("a-skip").textContent = item.blind ? "Cannot tell" : "Skip";
+    $("a-hint").textContent = !item.blind ? HINT : item.roll != null ? BLIND_HINT : UNTURNED_HINT;
   }
   layoutAngles();
   $("a-badge").hidden = false;
   $("a-badge").textContent = `${SOURCES[item.origin] || item.origin}`
-    + (item.mode === "random" ? " · Random (test set)" : item.reasons?.length ? ` · ${item.reasons[0]}` : "");
+    + (item.blind ? " · Blind repeat" : item.mode === "random" ? " · Random (test set)" : item.reasons?.length ? ` · ${item.reasons[0]}` : "");
   $("a-badge").classList.toggle("random", item.mode === "random");
   sourceLink($("a-source"), item);
   $("a-meta").textContent = meta(item);
@@ -455,27 +523,44 @@ function renderAngles() {
   renderer.render(scene, camera);
 }
 
+const HINT = $("a-hint").textContent;
+const BLIND_HINT = "A second look at a face you labeled before. The picture is turned so the face should stand "
+  + "upright, and the head starts facing front: your first label and the model's yaw and pitch stay hidden until you "
+  + "save. If the face doesn't stand upright, turn the picture with ↺ ↻. Then turn the head to face the way the drawing does.";
+const UNTURNED_HINT = "A second look at a face you labeled before. The picture is shown as it is and the head starts "
+  + "facing front; your first label and the model's pose stay hidden until you save. Turn the picture with ↺ ↻ if the "
+  + "face is sideways, then turn the head to face the way the drawing does.";
+// mode: which queue the face came from. This PC's server needs it; the phone import reads it from its pack.
+const from = (item) => ({ t: "a", key: item.key, mode: item.mode });
 $("a-save").onclick = () => {
   const item = current("a");
   if (!item) return;
+  if (item.blind && !askedUntouched && still(pose)) {
+    askedUntouched = true;
+    $("a-result").classList.add("warn");
+    $("a-result").textContent = "The head still faces front. Save again to keep yaw 0° and pitch 0°, or choose Cannot tell.";
+    return;
+  }
   const raw = toPicture(pose);
   const label = { yaw: wrap(raw.yaw, 180), pitch: wrap(raw.pitch, 90), roll: wrap(raw.roll, 180) };
-  const changed = AXES.some((k) => Math.abs(wrap(label[k] - item.pose[k], 180)) >= 0.5);
-  answer({ t: "a", key: item.key, label, predicted: item.pose, changed, view: Math.round(view * 10) / 10,
+  const versus = item.pose && { predicted: item.pose, changed: AXES.some((k) => Math.abs(wrap(label[k] - item.pose[k], 180)) >= 0.5) };
+  answer({ ...from(item), label, ...versus, view: Math.round(view * 10) / 10,
+           ...(item.blind ? { start: item.roll != null ? "roll" : "frontal" } : {}),
+           ...(pack.local && item.reasons?.length ? { reasons: item.reasons } : {}),
            ...(confidence ? { confidence } : {}) });
   advance("a");
 };
 $("a-skip").onclick = () => {
   const item = current("a");
   if (!item) return;
-  answer({ t: "a", key: item.key, skip: true });
+  answer({ ...from(item), skip: true });
   advance("a");
 };
 $("a-reset").onclick = () => {
   const item = current("a");
   if (!item) return;
-  setView(-item.pose.roll, item);
-  setPose(toScreen(item.pose));
+  setView(-firstPose(item).roll, item);
+  setPose(toScreen(firstPose(item)));
   layoutAngles();
 };
 $("a-back").onclick = () => back("a");
@@ -497,15 +582,26 @@ $("a-toggle").onclick = toggleHead;
     const [a, b] = [...pointers.values()];
     return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
   };
-  const regrab = () => {
-    const p = [...pointers.values()][0];
-    grab = { pose: { ...pose }, x: p?.x, y: p?.y, angle: pointers.size >= 2 ? twist() : null };
+  // With a mouse there is one pointer: Shift+drag sweeps the tilt around the middle of the stage.
+  const sweep = (p) => {
+    const r = stage.getBoundingClientRect();
+    return Math.atan2(p.y - (r.top + r.height / 2), p.x - (r.left + r.width / 2)) * 180 / Math.PI;
   };
+  const regrab = (shift = false) => {
+    const p = [...pointers.values()][0];
+    grab = { pose: { ...pose }, x: p?.x, y: p?.y, angle: pointers.size >= 2 ? twist() : null,
+             sweep: shift && pointers.size === 1 ? sweep(p) : null };
+  };
+  stage.addEventListener("wheel", (e) => {
+    if (!current("a")) return;
+    e.preventDefault();
+    setPose({ ...pose, roll: pose.roll + Math.sign(e.deltaY) * (e.shiftKey ? 1 : 3) });
+  }, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
     if (!current("a")) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { stage.setPointerCapture(e.pointerId); } catch { /* already released */ }
-    regrab();
+    regrab(e.shiftKey);
     if (pointers.size === 1) tap = { x: e.clientX, y: e.clientY, t: Date.now() };
     else tap = null;
   });
@@ -516,6 +612,9 @@ $("a-toggle").onclick = toggleHead;
       let d = twist() - grab.angle;
       d = ((d + 540) % 360) - 180;
       setPose({ ...grab.pose, roll: grab.pose.roll + d });   // follows the fingers (roll + is clockwise)
+    } else if (pointers.size === 1 && grab.sweep != null) {
+      const d = ((sweep(pointers.get(e.pointerId)) - grab.sweep + 540) % 360) - 180;
+      setPose({ ...grab.pose, roll: grab.pose.roll + d });
     } else if (pointers.size === 1) {
       const p = pointers.get(e.pointerId);
       const speed = 180 / Math.max(stage.clientWidth, 260);
@@ -541,6 +640,64 @@ $("a-toggle").onclick = toggleHead;
 // ---------------------------------------------------------------------------
 
 function render(tab) { if (tab === "q") renderQuality(); else renderAngles(); }
+
+// A keyboard (the page on a desktop): the pose checker's keys for the head, arrows for Keep / skip.
+window.addEventListener("keydown", (e) => {
+  if (!pack || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t.matches("input:not([type=range]), textarea, select")) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (t.matches("button, a") && (key === "Enter" || key === " ")) return;   // the button's own click
+  const press = (id) => { e.preventDefault(); if (!e.repeat && !$(id).disabled) $(id).click(); };
+  if (!$("quality").hidden) {
+    const reason = { 1: 0, 2: 1, 3: 2 }[key];
+    if (key === "ArrowRight") press("q-keep");
+    else if (key === "ArrowLeft") press("q-skip");
+    else if (key === "ArrowDown") press("q-unsure");
+    else if (key === "z") press("q-zoom");
+    else if (key === "Backspace") press("q-back");
+    else if (reason != null && current("q")) { e.preventDefault(); reasonButtons[reason].click(); }
+    return;
+  }
+  if ($("angles").hidden || !current("a")) {
+    if (key === "Backspace" && !$("angles").hidden) press("a-back");
+    return;
+  }
+  if (e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) setConfidence(Number(e.code.slice(-1)) || 10);
+    return;
+  }
+  if (t.matches("input[type=range]") && key.startsWith("Arrow")) return;   // the slider's own keys
+  const step = e.shiftKey ? 1 : 5;
+  const nudge = { ArrowLeft: ["yaw", -step], ArrowRight: ["yaw", step], ArrowUp: ["pitch", step],
+                  ArrowDown: ["pitch", -step], q: ["roll", -step], e: ["roll", step] }[key];
+  if (nudge) { e.preventDefault(); setPose({ ...pose, [nudge[0]]: pose[nudge[0]] + nudge[1] }); }
+  else if (key === "Enter") press("a-save");
+  else if (key === "s") press("a-skip");
+  else if (key === "r") press("a-reset");
+  else if (key === "h") press("a-toggle");
+  else if (key === "[") press("turn-ccw");
+  else if (key === "]") press("turn-cw");
+  else if (key === "Backspace") press("a-back");
+});
+
+// This PC: the header lists its queues instead of the phone's two tabs, and only angles are asked.
+function showLocal() {
+  const tabs = document.querySelector(".tabs");
+  tabs.classList.add("local");
+  tabs.setAttribute("aria-label", "Which faces to review");
+  tabs.replaceChildren(...pack.local.queues.map((q) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: q.label });
+    b.setAttribute("aria-pressed", q.id === pack.local.queue);
+    b.onclick = () => { location.search = "?queue=" + q.id; };
+    return b;
+  }));
+  $("quality").hidden = true;
+  $("angles").hidden = false;
+  document.title = "Review poses · Manneko";
+  if (at.a < 0) advance("a"); else render("a");
+}
 
 function showTab(tab) {
   state.tab = tab;
@@ -574,7 +731,7 @@ $("login").addEventListener("submit", async (e) => {
 async function start() {
   syncNote();
   let res;
-  try { res = await fetch("api/pack", { cache: "no-store" }); } catch { res = null; }
+  try { res = await fetch(packUrl(), { cache: "no-store" }); } catch { res = null; }
   if (res?.status === 401) return showLogin();
   if (!res?.ok) {
     $("quality").hidden = false;
@@ -592,9 +749,10 @@ async function start() {
   for (const k of Object.keys(state.answered)) if (!waiting.has(k)) delete state.answered[k];
   persist();
   buildQueues();
-  showTab(state.tab === "a" ? "a" : "q");
+  if (pack.local) showLocal();
+  else showTab(state.tab === "a" ? "a" : "q");
   flush();
 }
 
-new ResizeObserver(() => pack && render(state.tab)).observe(document.body);
+new ResizeObserver(() => pack && render(pack.local ? "a" : state.tab)).observe(document.body);
 start();

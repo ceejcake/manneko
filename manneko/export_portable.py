@@ -139,7 +139,7 @@ Setup (once)
      Run setup again after moving the folder to a different PC.
 
 Use
-  launchers\\"2 - label faces.bat"         pose checker + label queue (needs the face detector).
+  launchers\\"2 - label faces.bat"         pose checker (needs the face detector); its Label queue opens the review page.
                                           Without a GPU each image takes a second or two.
   launchers\\"3 - browse references.bat"   reference browser only; starts instantly.
   The page opens at http://127.0.0.1:8000/

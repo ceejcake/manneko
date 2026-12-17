@@ -92,6 +92,21 @@
     .error { color: var(--spot); }
     .flash { animation: flash .35s ease-out; }
     @keyframes flash { from { background: var(--tint); } }
+    /* This PC's queues (manneko.app serves the page itself): one button per queue. */
+    .tabs.local { display: flex; flex-wrap: wrap; }
+    .tabs.local button { flex: 1 0 auto; white-space: nowrap; }
+    #a-result { min-height: 1.3em; }
+    #a-result.warn { color: var(--spot); }
+    .keys { display: none; }
+    kbd { font: 600 12px/1 "Archivo Narrow", sans-serif; border: 1px solid var(--ink-3); padding: .1rem .3rem; background: var(--paper-hi); color: var(--ink); }
+    /* A mouse and a wide window: the picture beside the controls, and the keys listed. */
+    @media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+      #app { max-width: 1180px; }
+      #quality:not([hidden]), #angles:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+      .stage { max-height: calc(100dvh - 64px); border-right: 1.5px solid var(--ink); cursor: grab; }
+      .stage:active { cursor: grabbing; }
+      .keys { display: block; line-height: 1.9; }
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three/build/three.module.js" } }
@@ -146,6 +161,7 @@
         <a class="link" id="q-source" target="_blank" rel="noopener noreferrer">Source</a>
       </div>
       <p class="hint">Swipe right to keep, left to skip. Picking a reason marks the skip; Skip or a left swipe saves it.</p>
+      <p class="hint keys"><kbd>→</kbd> keep · <kbd>←</kbd> skip · <kbd>↓</kbd> not sure · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> skip reasons · <kbd>Z</kbd> whole image · <kbd>Backspace</kbd> back</p>
       <p class="meta" id="q-meta"></p>
       <p class="tally" id="q-tally"></p>
     </div>
@@ -160,6 +176,7 @@
     </div>
     <div class="panel">
       <p class="progress" id="a-progress" role="status"></p>
+      <p class="meta" id="a-result" role="status"></p>
       <div class="row three small" role="group" aria-label="Turn the picture">
         <button type="button" id="turn-ccw">↺ 90°</button>
         <button type="button" id="turn-180">180°</button>
@@ -175,7 +192,8 @@
         <button type="button" id="a-reset">Reset</button>
         <button type="button" id="a-save">Save</button>
       </div>
-      <p class="hint">The picture is turned so the face should stand upright; if it doesn't, turn the picture with ↺ ↻. Then turn the head to face the way the drawing does: drag to turn, twist two fingers to tilt, tap to see the face alone.</p>
+      <p class="hint" id="a-hint">The picture is turned so the face should stand upright; if it doesn't, turn the picture with ↺ ↻. Then turn the head to face the way the drawing does: drag to turn, twist two fingers to tilt, tap to see the face alone.</p>
+      <p class="hint keys"><kbd>Shift</kbd>+drag or the wheel tilts · <kbd>←</kbd><kbd>→</kbd> yaw · <kbd>↑</kbd><kbd>↓</kbd> pitch · <kbd>Q</kbd><kbd>E</kbd> roll · <kbd>Shift</kbd> = 1° steps · <kbd>[</kbd><kbd>]</kbd> turn the picture · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>0</kbd> confidence · <kbd>Enter</kbd> save · <kbd>S</kbd> skip · <kbd>R</kbd> reset · <kbd>H</kbd> hide head · <kbd>Backspace</kbd> back</p>
       <div class="sliders">
         <label class="slider"><span>Yaw</span><input type="range" id="s-yaw" min="-180" max="180" step="0.5"><output id="o-yaw"></output></label>
         <label class="slider"><span>Pitch</span><input type="range" id="s-pitch" min="-90" max="90" step="0.5"><output id="o-pitch"></output></label>
