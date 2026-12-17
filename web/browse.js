@@ -703,7 +703,10 @@ function openViewer(i) {
     $("viewer-diag").insertAdjacentHTML("afterbegin", "<div>Reserved for random evaluation</div>");
   }
   $("visibility").textContent = hiddenFaces.has(r.key) ? "Restore face" : "Remove & next (X)";
-  $("viewer-link").href = r.url || `https://danbooru.donmai.us/posts/${r.id}`;
+  // osu! backgrounds come from local song folders: no page to open.
+  const sourceUrl = r.url || (sourceOf(r) === "danbooru" ? `https://danbooru.donmai.us/posts/${r.id}` : "");
+  $("viewer-link").hidden = !sourceUrl;
+  $("viewer-link").href = sourceUrl;
   $("viewer-link").textContent = `Open on ${{ danbooru: "Danbooru", pixiv: "pixiv", osu: "osu!", twitter: "X" }[sourceOf(r)] || "the source"}`;
   if (run) $("viewer-angles").textContent = keepMode ? "Keep as a reference? Is the face clear and well shown?"
     : "Rate this face as a drawing reference";

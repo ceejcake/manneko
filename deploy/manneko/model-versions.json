@@ -27,6 +27,14 @@
       "labels": 910,
       "cutoff": 0.8,
       "min_head_px": 200
+    },
+    {
+      "version": 3,
+      "published": "2026-12-16",
+      "by": "quality model",
+      "cutoff": 0.7,
+      "ratings": 1207,
+      "note": "All four libraries (Danbooru, pixiv, osu!, Twitter): faces scored 0.7+ by quality model v2. 24,351 faces from 22,934 images."
     }
   ],
   "quality model": [
