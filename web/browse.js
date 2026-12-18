@@ -17,14 +17,13 @@ import { anglesToR, buildLoomis, buildSphere, disposeGroup, headMeshReady, makeH
 // Settings
 // ---------------------------------------------------------------------------
 
-// ±5° yaw and pitch from 2026-12-17 (±10° dated from a much less accurate pose model).
-const DEFAULT_TOLERANCE = { yaw: 5, pitch: 5, roll: 15 };
+const DEFAULT_TOLERANCE = { yaw: 10, pitch: 10, roll: 15 };
 const DEFAULTS = {
   pose: { yaw: 30, pitch: 0, roll: 0 },
   tol: { ...DEFAULT_TOLERANCE },
   ignoreRoll: true,
   straighten: true,    // turn crops upright by roll (display only)
-  rollDefaults: 2, tolDefaults: 1,
+  rollDefaults: 2, tolDefaults: 2,
   mirror: true,
   style: "loomis",
   sort: "random", confidence: "all", detail: "all", minPixels: "0",
@@ -53,11 +52,11 @@ function loadSettings() {
     // Random (favouring well-drawn faces) is the default order from 2026-12-16. Saved settings from
     // before then hold the old default, Closest angle: switch it once, then leave the choice alone.
     if ((saved.sortDefaults || 0) < 1) { if (!saved.sort || saved.sort === "closest") saved.sort = "random"; saved.sortDefaults = 1; }
-    // The default range went from ±10° to ±5° on 2026-12-17: move a saved ±10° (the old default,
-    // never changed) once, and leave any range someone chose alone.
-    if ((saved.tolDefaults || 0) < 1) {
-      if (saved.tol?.yaw === 10 && saved.tol?.pitch === 10) saved.tol = { ...saved.tol, yaw: 5, pitch: 5 };
-      saved.tolDefaults = 1;
+    // On 2026-12-17 the default range was ±5° for a few minutes, and visitors then had a saved ±10°
+    // moved to ±5° (tolDefaults 1). It is ±10° again: move those back once; ranges people chose stay.
+    if ((saved.tolDefaults || 0) < 2) {
+      if (saved.tolDefaults === 1 && saved.tol?.yaw === 5 && saved.tol?.pitch === 5) saved.tol = { ...saved.tol, yaw: 10, pitch: 10 };
+      saved.tolDefaults = 2;
     }
     return {
       ...DEFAULTS,
