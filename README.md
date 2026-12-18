@@ -28,13 +28,9 @@ pitch and roll, and check or correct the estimated angle on a 3D head.
 
 - **Reference browser:** filter tens of thousands of faces by yaw, pitch and roll, set the angle on a
   3D head, and get the closest drawings.
-- **Pose checker:** upload any drawing, see the detected landmarks and the estimated angle on a
-  Loomis or sphere head, and correct it.
-- **Review queues:** low-confidence review, quality ratings and per-aspect ratings for curating the library.
+- **Review queues** (`train.html`): correct estimated angles on a Loomis or sphere head, low-confidence review, quality ratings and per-aspect ratings for curating the library.
 - **Practice:** timed practice through the current results, saved drawings, "new to me" sorting.
 
-<!-- TODO: screenshot of the pose checker -->
-![Pose checker](docs/images/checker.png)
 
 ## Quick start (Windows)
 
@@ -45,18 +41,13 @@ pitch and roll, and check or correct the estimated angle on a 3D head.
 
 | Launcher | What it starts |
 |---|---|
-| `launchers/2 - label faces.bat` | Pose checker (loads the face detector; without a GPU each image takes a second or two). Its Label queue opens the review page |
-| `launchers/3 - browse references.bat` | Reference browser only; starts instantly |
-| `launchers/4 - test weighted poses.bat` | Experimental landmark confidence weighting |
-| `launchers/5 - test robust poses.bat` | Experimental robust fitting, port 8001 |
-| `launchers/6 - adaptive face height.bat` | Experimental adaptive face height |
+| `launchers/3 - browse references.bat` | Reference browser; Dev tools → Review poses opens the review page |
 | `launchers/7 - preview v4.bat` | v4 pose estimates, port 8004 (GPU environment) |
 
 The page opens at http://127.0.0.1:8000/. From a terminal in the repo root the same server is:
 
 ```powershell
-.venv\Scripts\python.exe -m manneko.app                  # checker + browser
-.venv\Scripts\python.exe -m manneko.app --no-detector    # browser only
+.venv\Scripts\python.exe -m manneko.app                  # browser (/) and review page (/train.html)
 ```
 
 The library images are not in git (see [Data and model weights](#data-and-model-weights)).
@@ -109,9 +100,8 @@ shown as drawn. The public site's grid crops are made straightened the same way
   Edit review revises.
 - Every correction happens on one page, `train.html`: the phone training page
   (`/manneko/train`), which `manneko.app` serves from the local libraries
-  (`manneko/train_page.py`). Its header lists the queues. The checker's Label queue panel picks a
-  queue and opens the same page. With a mouse and a wide window the picture sits beside the
-  controls; `Shift`+drag or the wheel tilts the head. It needs no detector (`--no-detector` works).
+  (`manneko/train_page.py`). Its header lists the queues. With a mouse and a wide window the
+  picture sits beside the controls; `Shift`+drag or the wheel tilts the head.
 - Clear, uncertain, hard and direct reviews can update browser matches when the face and image match.
   Corrections are appended to `labels/labels.jsonl`; the latest matching review wins. The CSV and
   detector weights are unchanged. Random test labels stay separate.
@@ -243,7 +233,7 @@ nearest view gap (blank when no extra views were needed).
 ```powershell
 python -m manneko.pose.pose_v4                  # build data/pose_v4 separately
 python -m manneko.pose.pose_v4 --fusion-only    # reuse data/pose_v4/predictions.npz
-python -m manneko.app --v4 --port 8004          # add --no-detector to browse only
+python -m manneko.app --v4 --port 8004
 python -m unittest tests.test_pose_v4
 ```
 
@@ -255,13 +245,13 @@ To compare on fresh labels, run `python -m manneko.pose.pose_data labels` and
 
 ```
 manneko/              Python package (run modules with python -m manneko.<module>)
-  app.py              local web server: reference browser, pose checker, label queues
+  app.py              local web server: reference browser, review page, label queues
   train_page.py       the review page (web/train.html) served from the local libraries
   export_portable.py  portable copies and merge-back
   pose/               landmark solver, pose network, fusion, crops and landmark caches
   eval/               accuracy on human labels and on Blender renders
   pipeline/           Danbooru library build, face detail, quality/aesthetic scoring
-web/                  browser pages (browse.html, index.html, lightweight.html), three.js, head mesh
+web/                  browser pages (browse.html, train.html, rate.html, lightweight.html), three.js, head mesh
 blender/              scripts run inside Blender: head renders, synthetic training set, head mesh export
 launchers/            Windows double-click launchers
 scripts/              shell scripts for batch renders; experiments/ holds one-off studies
@@ -390,13 +380,12 @@ library crops and write the new angles to `data_hq/pose_hq_multi/results.csv`.
 ```powershell
 python -m manneko.pose.fuse_pose --calibrated hq-multi --data data_hq
 python -m manneko.eval.eval_views --hq
-python -m manneko.app --calibrated hq-multi --data data_hq --labels labels_hq --turns --no-detector --port 8016
+python -m manneko.app --calibrated hq-multi --data data_hq --labels labels_hq --port 8016
 ```
 
 The evaluation splits the results by the source in `data_hq/sources.csv`. Add
 `--renders --render-data ../manneko-hq/data` to the evaluation command to include the
-known-angle grid renders from a separate checkout. Omit `--no-detector` to use the live
-estimator as well as the reference browser.
+known-angle grid renders from a separate checkout.
 
 On 2026-12-17 the fused poses gave the following mean rotation errors before browser filtering.
 
@@ -425,13 +414,11 @@ check stay fixed. Other sources keep their existing weights.
 ```powershell
 python -m manneko.pose.fuse_pose --calibrated hq-adaptive --data data_hq
 python -m manneko.eval.eval_views --adaptive
-python -m manneko.app --calibrated hq-adaptive --data data_hq --labels labels_hq --turns --no-detector --port 8017
+python -m manneko.app --calibrated hq-adaptive --data data_hq --labels labels_hq --port 8017
 ```
 
 Rebuild this preview after updating `hq-multi`. The new table is saved to
-`data_hq/pose_hq_adaptive/results.csv`. For live estimates, omit `--no-detector`. The
-estimator uses the uploaded filename stem to look up the source by image ID and keeps
-the previous blend for unknown IDs.
+`data_hq/pose_hq_adaptive/results.csv`.
 
 Mean rotation errors on the same 2026-12-17 faces, before browser filtering
 
@@ -495,7 +482,7 @@ After building the single-view Danbooru preview above, run
 ```powershell
 python -m manneko.pose.fuse_pose --calibrated danbooru-multi --data data
 python -m manneko.eval.eval_views --data data --labels labels --renders
-python -m manneko.app --calibrated danbooru-multi --data data --labels labels --no-detector --port 8015
+python -m manneko.app --calibrated danbooru-multi --data data --labels labels --port 8015
 ```
 
 If the indexed crops and images live in another checkout, append
@@ -533,7 +520,7 @@ Run every command from the repo root.
 ```powershell
 .venv\Scripts\python.exe -m tests.test_synthetic    # solver sanity check, no detector
 .venv\Scripts\python.exe -m unittest tests.test_pose_v4
-.venv\Scripts\python.exe -m tests.test_portable     # needs the face detector; never writes real labels
+.venv\Scripts\python.exe -m tests.test_portable     # server round trip on data/; never writes real labels
 ```
 
 ### Retraining the pose network

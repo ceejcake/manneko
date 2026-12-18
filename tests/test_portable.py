@@ -1,6 +1,6 @@
 r"""Run with .venv\Scripts\python.exe -m tests.test_portable. Never writes real labels."""
+import hashlib
 import json
-import os
 from pathlib import Path
 import tempfile
 import threading
@@ -11,10 +11,6 @@ from manneko.export_portable import merge_jsonl
 
 
 def main():
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["HF_HUB_CACHE"] = str(app.ROOT / "hf_cache" / "hub")
-    from anime_face_detector import create_detector
-
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         src, dst = tmp / "src", tmp / "dst"
@@ -40,10 +36,9 @@ def main():
         library = app.RefLibrary(data)
         library.thumb_dir = tmp / "thumbs"
         queue = app.LabelQueue(data, app.LABEL_DIR)
-        detector = create_detector("yolov3", device="cpu")
-        service = app.PoseService(detector, json.loads((data / "template_fitted.json").read_text()), .3, .5, 3., weighted=True, robust=True)
+        store = app.LabelStore(json.loads((data / "template_fitted.json").read_text()), 3., weighted=True, robust=True)
         queue.library = library
-        handler = app.make_handler(service, library, queue)
+        handler = app.make_handler(store, library, queue)
         with app.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -83,14 +78,6 @@ def main():
                 ref = refs[0]
                 assert request(f"thumb/{ref['key']}.jpg").startswith(b"\xff\xd8")
                 raw = request(f"image/{ref['id']}")
-                result = json.loads(request("api/estimate", raw))
-                assert result["faces"][0]["robust"]
-                assert result["faces"][0]["weights"]
-                pose = result["faces"][0]["pose"]
-                label = {k: pose[k] for k in ("yaw", "pitch", "roll")}
-                payload = dict(sha1=result["sha1"], face=0, label=label)
-                assert json.loads(request("api/label", json.dumps(payload).encode()))["count"] == 1
-                assert json.loads((app.LABEL_DIR / "labels.jsonl").read_text(encoding="utf8"))["weighted"]
                 key = ref["key"]
                 assert json.loads(request("api/feedback"))["edits"] == {}
                 for value in ("good", "poor", "clear", "acceptable"):
@@ -105,9 +92,11 @@ def main():
                 assert json.loads(request("api/feedback"))["quality"] == {key: "acceptable"}
                 direct = json.loads(request("api/review/" + key))
                 assert direct["quality"] == "acceptable"
-                payload.update(source={k: direct[k] for k in ("id", "key", "mode", "face")},
-                               bbox=result["faces"][0]["bbox"])
-                service._uploads.clear()  # simulate restart during a direct review
+                label = {k: ref[k] for k in ("yaw", "pitch", "roll")}
+                payload = dict(sha1=hashlib.sha1(raw).hexdigest(), face=0, label=label, bbox=ref["bbox"],
+                               source={k: direct[k] for k in ("id", "key", "mode", "face")})
+                assert json.loads(request("api/label", json.dumps(payload).encode()))["count"] == 1
+                assert json.loads((app.LABEL_DIR / "labels.jsonl").read_text(encoding="utf8"))["weighted"]
                 for pitch, confidence in ((12, 3), (-7, 10), (-7, None)):
                     payload["human_confidence"] = confidence
                     payload["label"]["pitch"] = pitch
@@ -121,7 +110,7 @@ def main():
                 assert feedback_weight({"human_confidence": 10}) == 1
                 for invalid in (0, 11, True, 3.2):
                     try:
-                        service.save_label(dict(payload, human_confidence=invalid))
+                        store.save_label(dict(payload, human_confidence=invalid), (raw, "x.png"), "test")
                     except ValueError:
                         continue
                     raise AssertionError("Invalid confidence was accepted")

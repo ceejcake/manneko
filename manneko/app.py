@@ -1,11 +1,10 @@
 """Local web app for anime head pose.
 
-  /             Pose checker: upload an image, see the estimated pose as a sphere or
-                Loomis head over the drawing, correct it and save labels.
-  /browse.html  Reference browser: rotate a head and see references at that angle,
-                read from data/final.csv (made by danbooru_pipeline.py select).
+  /browse.html  Reference browser (also at /): rotate a head and see references at that
+                angle, read from data/final.csv (made by danbooru_pipeline.py select).
+  /train.html   Review page: correct estimated poses and rate faces, one queue at a time.
 
-    python -m manneko.app [--port 8000] [--data data] [--no-detector] [--no-browser]
+    python -m manneko.app [--port 8000] [--data data] [--labels labels] [--no-browser]
 """
 
 from __future__ import annotations
@@ -22,14 +21,13 @@ import sys
 import threading
 import time
 import webbrowser
-from collections import Counter, OrderedDict
+from collections import Counter
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 import cv2
-import numpy as np
 
 from manneko.pose import estimate_pose as ep
 from manneko.pose import repeats
@@ -54,194 +52,33 @@ CONTENT_TYPES = {
 }
 
 
-class PoseService:
-    def __init__(self, detector, template: dict, min_score: float, min_face_score: float,
-                 focal_scale: float, *, weighted=False, robust=False, adaptive=False, network=None,
-                 turns=False, fusion_sources=None):
-        # network: (model, device) from pose_net.load_model, or None for the solver alone.
-        # turns: also look for upside-down and sideways faces (estimate_pose --turns).
-        self.network = network
-        self.fusion_sources = fusion_sources or {}
-        self.turns = turns
+class LabelStore:
+    """Saves angle labels to labels.jsonl. The estimator settings are recorded with each label,
+    as they always were, so old and new records read the same."""
+
+    def __init__(self, template: dict, focal_scale: float, *, weighted=False, robust=False, adaptive=False):
         self.adaptive = adaptive
         self.robust = robust
         self.weighted = weighted
-        self.detector = detector
-        self.template = template
         self.template_id = hashlib.sha256(json.dumps(template, sort_keys=True).encode()).hexdigest()[:16]
-        self.min_score = min_score
-        self.min_face_score = min_face_score
         self.focal_scale = focal_scale
-        self._detector_lock = threading.Lock()
         self._label_lock = threading.Lock()
-        # Recent uploads, so a label can be saved without re-uploading the image.
-        self._uploads: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
 
-    def analyze(self, data: bytes, filename: str) -> dict:
-        if self.detector is None:
-            raise ValueError("The detector isn't loaded (server started with --no-detector).")
-        img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            raise ValueError("Could not decode the image.")
-
-        sha1 = hashlib.sha1(data).hexdigest()
-        self._uploads[sha1] = (data, filename)
-        while len(self._uploads) > 20:
-            self._uploads.popitem(last=False)
-
-        with self._detector_lock:
-            if self.turns:
-                faces = ep.detect_faces(self.detector, img, True, self.min_face_score,
-                                        landmark_min_score=self.min_score)
-            else:
-                faces = self.detector(img)
-
-        h, w = img.shape[:2]
-        K = ep.camera_matrix(w, h, self.focal_scale)
-        out, face_turns = [], []
-        for face in faces:
-            bbox = face["bbox"]
-            det_score = float(bbox[4]) if len(bbox) > 4 else 1.0
-            if det_score < self.min_face_score:
-                continue
-            turn = face.get("turn", 0)
-            # A turned face is solved in the picture it was found in (as estimate_pose's _analyze),
-            # then its points and pose are mapped back to the uploaded picture.
-            view_K = ep.camera_matrix(face["view"].shape[1], face["view"].shape[0], self.focal_scale) if turn else K
-            pts = ep.semantic_points(face["keypoints"], self.min_score)
-            pose = ep.solve_pose(pts, self.template, view_K, weighted=self.weighted, robust=self.robust,
-                                 adaptive=self.adaptive)
-            h_yaw, h_roll = ep.heuristic_angles(pts, self.template)
-            keypoints = face["keypoints"]
-            if turn:
-                pose = ep.pose_back(pose, turn) if pose else None
-                h_yaw, h_roll = ep.heuristic_back(h_yaw, h_roll, turn)
-                keypoints = ep.points_back(keypoints, turn, w, h)
-                pts = {name: (ep.points_back(p[None], turn, w, h)[0], score) for name, (p, score) in pts.items()}
-            weights = {}
-            if pose and (self.robust or "height" in pose):
-                weights = pose["weights"]
-            elif self.weighted:
-                weights = {name: min(1., max(0., score)) for name, (_, score) in pts.items()}
-            entry = {
-                "bbox": [float(v) for v in bbox[:4]],
-                "det_score": det_score,
-                "keypoints": keypoints.astype(float).tolist(),
-                "robust": self.robust,
-                "weights": weights,
-                "points": {name: p.tolist() for name, (p, _) in pts.items()},
-                "heuristic": {"yaw": h_yaw, "roll": h_roll},
-                "pose": None,
-            }
-            if pose is not None:
-                entry["pose"] = {
-                    "yaw": pose["yaw"],
-                    "pitch": pose["pitch"],
-                    "roll": pose["roll"],
-                    "rel_error": pose["rel_error"],
-                    "ambiguous": bool(pose["ambiguous"]),
-                    "n_points": pose["n_points"],
-                    "R": cv2.Rodrigues(pose["rvec"])[0].tolist(),
-                    "t": pose["tvec"].ravel().tolist(),
-                }
-            if pose and "height" in pose:
-                entry["height"] = pose["height"]
-                entry["template"] = ep.scaled_template(self.template, pose["height"])
-            if self.turns:
-                entry["turn"] = turn
-            out.append(entry)
-            face_turns.append(turn)
-
-        if self.network is not None and out:
-            self._combine(img, out, face_turns if any(face_turns) else None,
-                          adaptive_origin=self.fusion_sources.get(Path(filename).stem))
-
-        return {
-            "sha1": sha1,
-            "width": w,
-            "height": h,
-            "K": K.tolist(),
-            "template": {k: list(v) for k, v in self.template.items()},
-            "faces": out,
-        }
-
-    def _combine(self, img, entries, face_turns=None, *, adaptive_origin=None) -> None:
-        """Second opinion from the pose network, then one combined pose per face (pose_fusion).
-
-        The combined angles replace entry["pose"]'s yaw/pitch/roll, so the checker starts from
-        them; the solver's and the network's own angles are kept beside it for display.
-        face_turns: per entry, the turn the face was found at (--turns), or None.
-        """
-        from manneko.pose import pose_data
-        from manneko.pose import pose_fusion
-        from manneko.pose import pose_net
-
-        model, device = self.network
-        crops = np.stack([pose_data.cut(img, e["bbox"]) for e in entries])
-        rows = []
-        for e in entries:
-            solver = e["pose"]
-            row = None
-            if solver is not None:
-                row = dict(yaw=solver["yaw"], pitch=solver["pitch"], roll=solver["roll"], n_points=solver["n_points"],
-                           rel_error=solver["rel_error"], ambiguous=solver["ambiguous"],
-                           heur_yaw=e["heuristic"]["yaw"] or "", det_score=e["det_score"])
-                e["solver"] = {k: solver[k] for k in AXES}
-            rows.append(row)
-        with self._detector_lock:
-            if USE_V4:
-                from manneko.pose import pose_v4
-                angles, gaps, turns, support = pose_v4.predict(model, crops, device, rows)
-            else:
-                rots, gaps, agreement = pose_net.predict(
-                    model, crops, device, for_fusion=True,
-                    multiview=CALIBRATION.multiview if CALIBRATION else None,
-                    turn_deg=None if face_turns is None else np.array(face_turns))
-                angles = pose_net.matrix_to_angles_np(rots)
-        for i, (e, row, net, gap) in enumerate(zip(entries, rows, angles, gaps)):
-            solver = e["pose"]
-            if USE_V4:
-                fused = pose_fusion.fuse_v4(row, net, gap, e["det_score"], turns[i], support[i])
-            else:
-                fused = pose_fusion.fuse(row, net, gap, det_score=e["det_score"],
-                                         agreement_net=agreement[i] if agreement is not None else None,
-                                         adaptive_origin=adaptive_origin)
-            e["network"] = dict(zip(AXES, (float(v) for v in net)), flip_gap=float(gap))
-            e["combined"] = {k: fused[k] for k in ("conf", "source", "gap", "reasons")}
-            if solver is None:
-                # Landmarks gave no pose: the page places the head from the face box.
-                e["pose"] = {"rel_error": None, "ambiguous": False, "n_points": len(e["points"]), "R": None, "t": None}
-            e["pose"].update({k: fused[k] for k in AXES})
-
-    def save_label(self, payload: dict, verified_image=None, estimator=None) -> int:
-        """estimator: what "predicted" came from when it was not a live estimate of this server
-        (the training page starts from the library's saved angles)."""
+    def save_label(self, payload: dict, verified_image, estimator: str) -> int:
+        """verified_image: (bytes, filename) of the face's picture, checked by the caller.
+        estimator: what "predicted" came from (the library's saved angles)."""
         confidence = payload.get("human_confidence")
         if confidence is not None and (type(confidence) is not int or not 1 <= confidence <= 10):
             raise ValueError("Angle confidence must be a whole number from 1 to 10.")
         if not valid_angles(payload.get("label")):
             raise ValueError("Check the three angles before saving.")
+        if verified_image is None:
+            raise ValueError("This face's picture could not be checked. Save it from the review page.")
         sha1 = str(payload.get("sha1", ""))
-        upload = self._uploads.get(sha1) or verified_image
-        if upload is None:
-            raise ValueError("Image is no longer cached on the server; re-upload it and try again.")
-        data, filename = upload
+        data, filename = verified_image
         ext = Path(filename).suffix.lower()
         if ext not in ep.IMAGE_EXTS:
             ext = ".png"
-
-        named = estimator
-        estimator = "solver"
-        if named:
-            estimator = named
-        elif self.network:
-            estimator = "solver+network-v4" if USE_V4 else "solver+network"
-            if CALIBRATION:
-                estimator = f"solver+network-{CALIBRATION.checkpoint}"
-                if CALIBRATION.multiview:
-                    estimator += "-multi"
-                if CALIBRATION.adaptive_fusion:
-                    estimator += "-adaptive"
 
         record = {
             "sha1": sha1,
@@ -1080,8 +917,8 @@ class LabelQueue:
             return len(self._done()[1])
 
 
-def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
-    train = TrainPage(service, queue)
+def make_handler(store: LabelStore, library: RefLibrary, queue: LabelQueue):
+    train = TrainPage(store, queue)
 
     class Handler(BaseHTTPRequestHandler):
         def log_request(self, code="-", size="-"):
@@ -1181,7 +1018,7 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
                 return
 
-            rel = unquote(route).lstrip("/") or "index.html"
+            rel = unquote(route).lstrip("/") or "browse.html"
             path = (WEB_DIR / rel).resolve()
             if WEB_DIR not in path.parents or not path.is_file():
                 self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
@@ -1191,11 +1028,7 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
 
         def do_POST(self):
             try:
-                if self.path == "/api/estimate":
-                    filename = unquote(self.headers.get("X-Filename") or "upload.png")
-                    filename = re.sub(r"[\\/:*?\"<>|]", "_", filename)[:200]
-                    self._json(HTTPStatus.OK, service.analyze(self._read_body(), filename))
-                elif self.path == "/api/save":
+                if self.path == "/api/save":
                     self._json(HTTPStatus.OK, train.save(json.loads(self._read_body())))
                 elif self.path == "/api/quality":
                     self._json(HTTPStatus.OK, queue.rate_quality(json.loads(self._read_body())))
@@ -1206,7 +1039,7 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
                 elif self.path == "/api/label":
                     payload = json.loads(self._read_body())
                     verified_image = queue.validate_review(payload)
-                    count = service.save_label(payload, verified_image)
+                    count = store.save_label(payload, verified_image, train.estimator())
                     self._json(HTTPStatus.OK, {"count": count})
                 else:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint"})
@@ -1219,87 +1052,48 @@ def make_handler(service: PoseService, library: RefLibrary, queue: LabelQueue):
     return Handler
 
 
-NET_NAME = "pose_net"
-
-
-def load_network(device: str):
-    """(model, device) for the pose network, or None when it is not installed here.
-
-    The checker works without it: estimates then come from the landmark solver alone.
-    """
-    name = NET_NAME
-    if USE_V4:
-        from manneko.pose.pose_v4 import CHECKPOINT
-        name = CHECKPOINT
-    path = ROOT / "models" / "pose_net" / (name + ".pt")
-    if not path.exists():
-        print(f"Pose network not found ({path}); live estimates use the landmark solver alone.", flush=True)
-        return None
-    try:
-        from manneko.pose import pose_net
-        print(f"Loading pose network on {device} ...", flush=True)
-        return pose_net.load_model(name, device), device
-    except Exception as err:  # missing timm, unreadable checkpoint: keep the checker usable
-        print(f"Pose network unavailable ({err}); live estimates use the landmark solver alone.", flush=True)
-        return None
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--adaptive", action="store_true", help="allow compact facial proportions")
     ap.add_argument("--robust", action="store_true", help="reduce influence of inconsistent landmarks")
-    ap.add_argument("--weighted", action="store_true", help="refine live poses with landmark confidence")
+    ap.add_argument("--weighted", action="store_true", help="refine poses with landmark confidence")
     ap.add_argument("--port", type=int, default=8000)
     preview = ap.add_mutually_exclusive_group()
-    preview.add_argument("--v4", action="store_true", help="use the separate v4 library and live estimator")
+    preview.add_argument("--v4", action="store_true", help="use the separate v4 library")
     preview.add_argument("--calibrated", nargs="?", const="shared", choices=yaw_calibration.PROFILES,
-                         help="preview the matching calibrated table and model")
+                         help="preview the matching calibrated table")
     ap.add_argument("--solver-only", action="store_true",
                     help="browser angles from the landmark solver alone (ignore data/pose_v2)")
-    ap.add_argument("--no-network", action="store_true",
-                    help="live estimates from the landmark solver alone (skip models/pose_net)")
     choice = ap.add_mutually_exclusive_group()
     choice.add_argument("--original", action="store_true", help="use the original template and CSV angles")
     choice.add_argument("--template", type=Path, help="JSON file overriding the 3D template points")
-    ap.add_argument("--detector", default="yolov3", choices=["yolov3", "faster-rcnn"])
-    ap.add_argument("--device", default=None, help="cpu or cuda:0 (default: auto)")
-    ap.add_argument("--min-score", type=float, default=0.3)
-    ap.add_argument("--min-face-score", type=float, default=0.5)
     ap.add_argument("--focal-scale", type=float, default=3.0)
     ap.add_argument("--data", type=Path, default=ROOT / "data",
                     help="folder with final.csv and images/ for the reference browser")
     ap.add_argument("--labels", type=Path, default=ROOT / "labels",
                     help="folder for labels.jsonl, images/ and reference_reviews.jsonl")
-    ap.add_argument("--net", default="pose_net",
-                    help="checkpoint name under models/pose_net (falls back to pose_net if missing)")
-    ap.add_argument("--no-detector", action="store_true",
-                    help="skip loading the detector (reference browser only; starts instantly)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
     ap.add_argument("--repeat-also", action="append", default=[], metavar="DATA=LABELS",
                     help="another library whose evaluation faces join the training page's blind repeat queue (repeatable), "
                          "e.g. data=labels")
-    ap.add_argument("--turns", action="store_true",
-                    help="also find upside-down and sideways faces (detect at 0/90/180/270 degrees)")
+    # The pose checker's live estimates (removed 2026-12-17) took these. They are still accepted,
+    # and ignored, so older launchers and launch.json entries keep starting.
+    for flag in ("--no-detector", "--no-network", "--turns"):
+        ap.add_argument(flag, action="store_true", help=argparse.SUPPRESS)
+    for flag in ("--net", "--detector", "--device", "--min-score", "--min-face-score"):
+        ap.add_argument(flag, help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     sys.stdout.reconfigure(errors="replace")
-    global SOLVER_ONLY, USE_V4, CALIBRATION, LABEL_DIR, NET_NAME
+    global SOLVER_ONLY, USE_V4, CALIBRATION, LABEL_DIR
     SOLVER_ONLY = args.solver_only
     LABEL_DIR = args.labels
-    NET_NAME = args.net
     CALIBRATION = yaw_calibration.PROFILES.get(args.calibrated)
     if CALIBRATION:
-        if SOLVER_ONLY or args.original or args.template or args.net != "pose_net":
-            ap.error("--calibrated selects its own model and requires the fitted template and combined poses")
+        if SOLVER_ONLY or args.original or args.template:
+            ap.error("--calibrated requires the fitted template and combined poses")
         if not (args.data / CALIBRATION.folder / "results.csv").is_file():
             ap.error(f"Run python -m manneko.pose.fuse_pose --calibrated {args.calibrated} for this library first")
-        if not args.no_detector and not args.no_network:
-            NET_NAME = CALIBRATION.checkpoint
-            if not (ROOT / "models/pose_net" / (NET_NAME + ".pt")).is_file():
-                ap.error("Run python -m manneko.pipeline.hq calibrate first")
-    if NET_NAME != "pose_net" and not (ROOT / "models" / "pose_net" / (NET_NAME + ".pt")).exists():
-        print(f"models/pose_net/{NET_NAME}.pt not found; using pose_net.", flush=True)
-        NET_NAME = "pose_net"
     USE_V4 = args.v4
     if USE_V4 and (SOLVER_ONLY or args.original or args.template):
         ap.error("--v4 requires the fitted template and combined poses")
@@ -1313,25 +1107,8 @@ def main() -> None:
         template.update({k: tuple(v) for k, v in json.loads(path.read_text()).items()})
         print(f"Pose template: {path}", flush=True)
 
-    detector = network = None
-    if not args.no_detector:
-        # Use the bundled detector weights without the launchers' environment variables,
-        # so plain "python -m manneko.app" works the same as the .bat files.
-        if (ROOT / "hf_cache" / "hub").is_dir():
-            os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "hf_cache" / "hub"))
-            os.environ.setdefault("HF_HUB_OFFLINE", "1")
-        import torch
-        from anime_face_detector import create_detector
-
-        device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-        print(f"Loading detector on {device} ...", flush=True)
-        detector = create_detector(args.detector, device=device)
-        network = load_network(device) if not (args.no_network or args.solver_only) else None
-
-    fusion_sources = source_index(args.data) if network and CALIBRATION and CALIBRATION.adaptive_fusion else None
-    service = PoseService(detector, template, args.min_score, args.min_face_score, args.focal_scale,
-                          weighted=args.weighted, robust=args.robust, adaptive=args.adaptive, network=network,
-                          turns=args.turns, fusion_sources=fusion_sources)
+    store = LabelStore(template, args.focal_scale,
+                       weighted=args.weighted, robust=args.robust, adaptive=args.adaptive)
     library = RefLibrary(args.data.resolve(), fitted)
     queue = LabelQueue(args.data.resolve(), LABEL_DIR, fitted)
     queue.library = library
@@ -1347,17 +1124,15 @@ def main() -> None:
     # answering requests, so turn it off there and fail loudly instead.
     ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service, library, queue))
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, library, queue))
     except OSError:
         sys.exit(f"Port {args.port} is already in use. Stop the other app.py (Ctrl+C in its terminal), "
                  f"or pick another port with --port {args.port + 1}.")
-    url = f"http://127.0.0.1:{args.port}/"
-    print(f"Pose checker:       {url}", flush=True)
-    print(f"Reference browser:  {url}browse.html  ({len(library.refs())} references in {library.csv_path})",
+    url = f"http://127.0.0.1:{args.port}/browse.html"
+    print(f"Reference browser:  {url}  ({len(library.refs())} references in {library.csv_path})",
           flush=True)
+    print(f"Review page:        {url.removesuffix('browse.html')}train.html", flush=True)
     print("Ctrl+C to stop", flush=True)
-    if args.no_detector or USE_V4:
-        url += "browse.html"
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, (url,)).start()
     try:

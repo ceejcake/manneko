@@ -102,26 +102,10 @@ if errorlevel 1 (
     exit /b 1
 )
 echo.
-echo Done. Start the app with "2 - label faces.bat" or "3 - browse references.bat".
+echo Done. Start the app with "3 - browse references.bat".
 pause
 """,
-    "2 - label faces.bat": APP_HEADER + r"""echo Loading the face detector (first start can take a minute) ...
-"%PY%" -m manneko.app
-pause
-""",
-    "6 - adaptive face height.bat": APP_HEADER + r"""echo Estimating compact facial proportions ...
-"%PY%" -m manneko.app --adaptive
-pause
-""",
-    "5 - test robust poses.bat": APP_HEADER + r"""echo Testing robust pose refinement on port 8001 ...
-"%PY%" -m manneko.app --robust --port 8001
-pause
-""",
-    "4 - test weighted poses.bat": APP_HEADER + r"""echo Testing landmark confidence weighting ...
-"%PY%" -m manneko.app --weighted
-pause
-""",
-    "3 - browse references.bat": APP_HEADER + r""""%PY%" -m manneko.app --no-detector
+    "3 - browse references.bat": APP_HEADER + r""""%PY%" -m manneko.app
 pause
 """,
 }
@@ -139,9 +123,8 @@ Setup (once)
      Run setup again after moving the folder to a different PC.
 
 Use
-  launchers\\"2 - label faces.bat"         pose checker (needs the face detector); its Label queue opens the review page.
-                                          Without a GPU each image takes a second or two.
-  launchers\\"3 - browse references.bat"   reference browser only; starts instantly.
+  launchers\\"3 - browse references.bat"   reference browser. Dev tools > Review poses opens the review page,
+                                          where poses are labeled.
   The page opens at http://127.0.0.1:8000/
 
 Bring your labels home

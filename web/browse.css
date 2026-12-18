@@ -290,17 +290,269 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 .btn:disabled:hover { background: var(--paper); color: var(--ink); }
 
 /* Results ----------------------------------------------------------------- */
-.results { overflow-y: auto; padding: 0 32px 40px; min-width: 0; }
+.results {
+  --tabs-h: 50px; overflow-y: auto; padding: 0 32px 40px; min-width: 0;
+  /* Switching tabs restores each page's own scroll place; anchoring would shift it afterwards. */
+  overflow-anchor: none;
+}
+
+/* Tabs: the pages of the results side, like the index tabs of a manual. The current one is ink
+   with a heavy rule under it; the others are secondary ink. Theme is global, so it ends this row. */
+.tabs {
+  display: flex; align-items: flex-end; gap: 26px;
+  height: var(--tabs-h);
+  border-bottom: var(--rule) solid var(--ink);
+  position: sticky; top: 0; z-index: 7;
+  background: var(--paper);
+}
+.tab {
+  position: relative;
+  display: inline-flex; align-items: baseline; gap: 8px;
+  padding: 0 0 11px;
+  font: 700 19px/1 var(--face-label);
+  color: var(--ink-2); text-decoration: none;
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-current="page"] { color: var(--ink); }
+.tab[aria-current="page"]::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: calc(-1 * var(--rule));
+  height: 4px; background: var(--ink);
+}
+.tab:focus-visible { outline-offset: 2px; }
+.tabs .theme-toggle { margin: 0 0 8px auto; }
+
 .results-head {
   display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px;
-  padding: 24px 0 14px; border-bottom: var(--rule) solid var(--ink);
-  /* Stays put while the grid scrolls under it. */
-  position: sticky; top: 0; z-index: 6;
+  padding: 20px 0 14px; border-bottom: var(--rule) solid var(--ink);
+  /* Stays put, under the tabs, while the grid scrolls under it. */
+  position: sticky; top: var(--tabs-h); z-index: 6;
   background: var(--paper);
+}
+
+/* FAQ --------------------------------------------------------------------- */
+.faq-head { padding: 20px 0 14px; border-bottom: var(--rule) solid var(--ink); }
+.faq-head h2, .board-head h2 { font: 700 34px/1.1 var(--face-label); letter-spacing: -.005em; }
+.faq-note { margin-top: 4px; color: var(--ink-2); font-size: 13.5px; }
+.faq a, .board a { text-decoration-thickness: 1px; }
+.faq a:hover, .board a:hover { text-decoration-thickness: 2px; }
+.faq-body {
+  display: grid; grid-template-columns: 210px minmax(0, 68ch); gap: 56px;
+  padding-top: 26px;
+}
+/* The question index: sticks beside the answers, the one in view marked by a heavy rule. */
+.faq-index {
+  position: sticky; top: calc(var(--tabs-h) + 24px); align-self: start;
+  display: flex; flex-direction: column; gap: 16px;
+  max-height: calc(100vh - var(--tabs-h) - 48px); overflow-y: auto; scrollbar-width: none;
+}
+.faq-index p { font: 600 13px/1 var(--face-label); color: var(--ink-2); margin-bottom: 6px; }
+.faq-index ul { list-style: none; margin: 0; padding: 0; border-left: var(--rule) solid var(--ink); }
+.faq-index a {
+  display: block; padding: 5px 0 5px 12px; margin-left: calc(-1 * var(--rule));
+  border-left: 4px solid transparent;
+  font-size: 13px; line-height: 1.35; color: var(--ink-2); text-decoration: none;
+}
+.faq-index a:hover { color: var(--ink); }
+.faq-index a[aria-current="true"] { border-left-color: var(--ink); color: var(--ink); font-weight: 600; }
+
+.faq-group + .faq-group { margin-top: 34px; }
+.faq-group h3 {
+  font: 700 15px/1 var(--face-label); color: var(--ink-2);
+  padding-bottom: 10px; border-bottom: var(--rule) solid var(--ink);
+}
+.qa { padding: 20px 0 22px; scroll-margin-top: calc(var(--tabs-h) + 16px); }
+.qa + .qa { border-top: 1px solid var(--ink-3); }
+.qa h4 { margin: 0 0 8px; font: 700 21px/1.2 var(--face-label); text-wrap: balance; }
+.qa p { font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+.qa p + p { margin-top: 10px; }
+.qa kbd {
+  display: inline-block; padding: 0 5px; border: 1px solid var(--ink);
+  font: 600 13px/1.35 var(--face-label);
+}
+.qa .conf-word { white-space: nowrap; }
+.qa .conf-word .sw { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; }
+.axes { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.axes div:first-child > * { border-top: 1px solid var(--ink-3); }
+.axes div { display: contents; }
+.axes dt, .axes dd { padding: 8px 0; border-bottom: 1px solid var(--ink-3); }
+.axes dt { padding-right: 18px; font: 700 15px/1.6 var(--face-label); }
+.axes dd { margin: 0; font-size: 15px; line-height: 1.6; }
+/* "Show me": outlines the part of the rail an answer is about. */
+.point { margin-top: 12px; gap: 7px; }
+.point svg { width: 14px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes pointed {
+  0% { outline-color: transparent; outline-offset: 14px; }
+  22% { outline-color: var(--ink); outline-offset: 4px; }
+  78% { outline-color: var(--ink); outline-offset: 4px; }
+  100% { outline-color: transparent; outline-offset: 4px; }
+}
+.pointed { outline: 3px solid transparent; animation: pointed 1.8s var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .pointed { animation: none; outline-color: var(--ink); outline-offset: 4px; }
 }
 .results-title { min-width: 0; }
 
-/* Toolbar: Range / Sort / Practice dropdowns, images per row, theme. */
+/* Bugs & suggestions board ---------------------------------------------------
+   A ruled list like the FAQ. Each post leads with its votes: an up arrow, the score and a down
+   arrow in one ruled column; the arrow you pressed fills with ink. */
+.board-head {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap;
+  padding: 20px 0 14px; border-bottom: var(--rule) solid var(--ink);
+}
+.board-head .faq-note { max-width: 62ch; }
+.board-head .btn { flex: none; }
+.input {
+  width: 100%; height: 36px; padding: 0 10px;
+  border: var(--rule) solid var(--ink); border-radius: 0;
+  background: var(--paper-hi); color: var(--ink);
+  font: 14px var(--face-ui);
+}
+textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+.input::placeholder { color: var(--ink-2); opacity: 1; }
+.bfield { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; }
+.bfield-label span { font-weight: 400; color: var(--ink-2); }
+
+/* Segmented choice: ruled boxes that share their rules; the chosen one is ink. */
+.seg { display: inline-flex; border: 0; margin: 0; padding: 0; min-width: 0; }
+.seg > button, .seg > label {
+  display: inline-flex; align-items: center; height: 36px; padding: 0 13px;
+  border: var(--rule) solid var(--ink); background: var(--paper); color: var(--ink);
+  font: 600 13.5px var(--face-ui); cursor: pointer;
+}
+.seg > * + * { margin-left: calc(-1 * var(--rule)); }
+.seg > button[aria-pressed="true"], .seg > label:has(:checked) { background: var(--ink); color: var(--paper); }
+.seg > label:has(:focus-visible) { outline: 2px solid var(--spot); outline-offset: 2px; position: relative; }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+.board-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 16px 0 0; }
+.board-search { flex: 1 1 220px; max-width: 360px; }
+.board-select { width: auto; }
+.board-msg { max-width: 84ch; padding: 14px 0 10px; color: var(--ink-2); font-size: 13.5px; border-bottom: var(--rule) solid var(--ink); }
+.board-msg .btn.quiet { color: var(--ink); margin-left: 4px; }
+.threads { list-style: none; margin: 0; padding: 0; max-width: 84ch; }
+
+.thread {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 18px;
+  padding: 16px 0; border-bottom: 1px solid var(--ink-3);
+}
+.votes {
+  display: flex; flex-direction: column; align-items: stretch;
+  width: 46px; border: var(--rule) solid var(--ink); background: var(--paper);
+}
+.vote {
+  display: flex; align-items: center; justify-content: center;
+  height: 26px; padding: 0; border: 0; background: none; color: var(--ink);
+  cursor: pointer; transition: background-color .15s, color .15s;
+}
+.vote svg { width: 13px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.vote.down svg { transform: rotate(180deg); }
+.vote:hover { background: var(--tint); }
+.vote[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.vote[aria-pressed="true"] svg { fill: currentColor; }
+.vote:focus-visible { outline-offset: -2px; }
+.score {
+  padding: 2px 0 3px; text-align: center;
+  font: 700 19px/1 var(--face-label); font-variant-numeric: tabular-nums;
+}
+.votes.big { width: 56px; }
+.votes.big .vote { height: 32px; }
+.votes.big .vote svg { width: 16px; height: 12px; }
+.votes.big .score { font-size: 25px; padding: 3px 0 4px; }
+.thread-main { min-width: 0; }
+.thread-title { margin: 0; font: 700 20px/1.2 var(--face-label); text-wrap: balance; overflow-wrap: anywhere; }
+.thread-title a { text-decoration: none; }
+.thread-title a:hover { text-decoration: underline; }
+.thread-excerpt {
+  margin-top: 5px; color: var(--ink-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.thread-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin-top: 8px; color: var(--ink-2); font-size: 12.5px;
+}
+.kind { font: 700 12.5px/1 var(--face-label); letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
+.status {
+  display: inline-block; padding: 3px 6px 2px;
+  font: 700 12px/1 var(--face-label); letter-spacing: .04em; text-transform: uppercase;
+  border: var(--rule) solid var(--ink); color: var(--ink);
+}
+.status-fixed { background: var(--ink); color: var(--paper); }
+.status-duplicate, .status-declined, .status-hidden { border-style: dashed; border-color: var(--ink-3); color: var(--ink-2); }
+.status-wrap { white-space: nowrap; }
+.maker-tag {
+  display: inline-block; padding: 2px 5px 1px; margin-right: 1px;
+  background: var(--ink); color: var(--paper);
+  font: 700 11.5px/1 var(--face-label); letter-spacing: .05em; text-transform: uppercase;
+}
+
+/* Writing a post: a ruled panel on raised paper. Similar posts show as the title is typed. */
+.compose {
+  display: grid; gap: 14px; max-width: 72ch;
+  margin-top: 18px; padding: 18px 20px 20px;
+  border: var(--rule) solid var(--ink); background: var(--paper-hi);
+}
+.compose .input { background: var(--paper); }
+.compose-title { margin: 0; font: 700 21px/1.2 var(--face-label); }
+.similar { border-left: 4px solid var(--ink); padding: 2px 0 2px 14px; }
+.similar > p { font-size: 13.5px; }
+.similar ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.similar li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; }
+.similar .votes { width: 40px; }
+.similar .vote { height: 20px; }
+.similar .score { font-size: 15px; }
+.similar a { font: 700 16px/1.25 var(--face-label); overflow-wrap: anywhere; }
+.similar .thread-meta { margin-top: 3px; }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.form-msg { font-size: 13.5px; font-weight: 600; }
+.form-msg:empty { display: none; }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.form-note { color: var(--ink-2); font-size: 12.5px; }
+.ts-slot:empty { display: none; }
+
+/* One post. */
+.thread-page { max-width: 72ch; padding-top: 18px; }
+.back { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.back svg { width: 14px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.thread-top {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 20px; align-items: start;
+  margin-top: 16px; padding-bottom: 16px; border-bottom: var(--rule) solid var(--ink);
+}
+.thread-head .thread-meta:first-child { margin-top: 2px; }
+.thread-page-title { margin: 8px 0 0; font: 700 30px/1.12 var(--face-label); text-wrap: balance; overflow-wrap: anywhere; }
+.post-body { font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread-top + .post-body { padding: 18px 0 4px; }
+.replies-box { margin-top: 26px; }
+.replies-title { margin: 0; padding-bottom: 10px; font: 700 15px/1 var(--face-label); color: var(--ink-2); border-bottom: var(--rule) solid var(--ink); }
+.replies { list-style: none; margin: 0; padding: 0; }
+.reply { padding: 14px 0 16px; border-bottom: 1px solid var(--ink-3); }
+.reply.is-hidden { opacity: .55; }
+.reply-who { margin-bottom: 6px; color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.reply .btn.quiet { margin-top: 6px; }
+.reply-form { display: grid; gap: 12px; margin-top: 18px; }
+.maker-tools { margin-top: 34px; padding: 14px 16px 16px; border: var(--rule) dashed var(--ink); }
+.maker-tools h4 { margin: 0 0 10px; font: 700 15px/1 var(--face-label); }
+.maker-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.maker-row .select { width: auto; }
+.maker-row .input { width: 90px; }
+.maker-tools .form-msg { margin-top: 8px; }
+
+.reports { margin-top: 44px; max-width: 84ch; padding: 14px 16px 6px; border: var(--rule) dashed var(--ink); }
+.reports h3 { margin: 0; font: 700 21px/1.2 var(--face-label); }
+.reports .board-msg { padding-top: 4px; }
+.report-list { list-style: none; margin: 0; padding: 0; }
+.report-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--ink-3); }
+.report-row:last-child { border-bottom: 0; }
+.report-row img { width: 72px; height: 72px; object-fit: cover; background: var(--art); }
+.report-key { font-size: 13.5px; overflow-wrap: anywhere; }
+.report-row .thread-meta { margin-top: 6px; }
+.report-note { margin-top: 6px; font-size: 14px; padding-left: 10px; border-left: 3px solid var(--ink-3); }
+.board-foot { margin-top: 44px; padding-top: 12px; border-top: 1px solid var(--ink-3); }
+.board-foot .btn.quiet { color: var(--ink-2); font-weight: 500; font-size: 12.5px; }
+.maker-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 10px; }
+.maker-form .bfield { width: 240px; }
+.maker-form .form-msg { flex-basis: 100%; }
+
+/* Toolbar: Range / Sort / Practice dropdowns, images per row. */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .menu { position: relative; }
 .menu > summary {
@@ -462,6 +714,13 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 .v-conf { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
 .viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .viewer-actions .btn.primary { flex: 1 0 100%; }
+.viewer-actions #viewer-report { margin-left: auto; color: var(--ink-2); font-weight: 500; }
+/* Report a face: a small ruled form under the actions. */
+.report-form { display: grid; gap: 12px; padding: 14px; border: var(--rule) solid var(--ink); background: var(--paper-hi); }
+.report-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.report-form legend { padding: 0; margin-bottom: 8px; font: 700 16px/1.2 var(--face-label); }
+.report-form .input { background: var(--paper); }
+.report-done { font-weight: 600; color: var(--ink); }
 
 .viewer-dev { border-top: 1px dashed var(--ink-3); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--ink-2); }
 .viewer-dev .row { display: flex; flex-wrap: wrap; gap: 4px 14px; }
@@ -482,6 +741,71 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 #keep-status.error { color: var(--error, #b3261e); }
 
 /* Narrow screens: the rail becomes a sticky strip; settings open as a sheet. */
+/* Welcome (first visit) ----------------------------------------------------- */
+.welcome {
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 0;
+  background: var(--paper); color: var(--ink);
+  border: var(--rule) solid var(--ink);
+  line-height: 1.55;
+}
+.welcome::backdrop { background: var(--scrim); }
+.welcome a { text-decoration-thickness: 1px; }
+.welcome a:hover { text-decoration-thickness: 2px; }
+.welcome p { text-wrap: pretty; }
+.welcome-head {
+  display: flex; align-items: center; gap: 16px;
+  padding: 22px 22px 18px 24px;
+  border-bottom: var(--rule) solid var(--ink);
+}
+.welcome-head hgroup { flex: 1; min-width: 0; }
+.welcome-title { margin: 0; font: 700 30px/1.05 var(--face-label); letter-spacing: -.005em; text-wrap: balance; }
+.welcome-say { margin-top: 4px; font: 600 15px/1.2 var(--face-label); color: var(--ink-2); }
+/* One tile of the logo (the crosshair O), cut from brand/logo.webp: a fragment, not the wordmark.
+   The commissioned mascot is meant to stand here later. */
+.welcome-tile {
+  flex: none; width: 56px; aspect-ratio: 108 / 128;
+  background: url("brand/logo.webp") no-repeat;
+  background-size: calc(640 / 108 * 100%) auto;
+  background-position: 100% calc(8 / 19 * 100%);
+  clip-path: polygon(1.4% 3.5%, 93.5% 9%, 86% 92%, 0.5% 84.5%);
+}
+.welcome-close {
+  flex: none; display: grid; place-items: center;
+  width: 32px; height: 32px; padding: 0;
+  background: transparent; color: var(--ink);
+  border: var(--rule) solid var(--ink); cursor: pointer;
+}
+.welcome-close:hover { background: var(--ink); color: var(--paper); }
+.welcome-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
+.welcome-body { display: grid; gap: 16px; padding: 20px 24px 22px; }
+.welcome-beta { background: var(--tint); color: var(--tint-ink-2); padding: 14px 16px; font-size: 13.5px; }
+.welcome-beta a { color: var(--ink); }
+.welcome-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 24px 16px;
+  border-top: var(--rule) solid var(--ink);
+}
+.welcome-sign { font: 700 19px/1 var(--face-label); }
+@keyframes welcome-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes welcome-fade { from { opacity: 0; } }
+.welcome[open] { animation: welcome-rise .38s var(--ease-out); }
+.welcome[open]::backdrop { animation: welcome-fade .3s ease-out; }
+@media (max-width: 900px) {
+  /* Phones: a sheet from the bottom edge. */
+  .welcome { width: 100vw; max-width: 100vw; max-height: 86vh; margin: auto 0 0; border-width: var(--rule) 0 0; }
+  .welcome[open] { animation-name: welcome-sheet; }
+  @keyframes welcome-sheet { from { opacity: 0; translate: 0 24px; } }
+  .welcome-title { font-size: 26px; }
+  .welcome-tile { width: 44px; }
+  .welcome-head, .welcome-body, .welcome-foot { padding-left: 18px; padding-right: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome[open], .welcome[open]::backdrop { animation: none; }
+}
+
 @media (max-width: 900px) {
   body { display: block; height: auto; }
   html, body { height: auto; }
@@ -531,6 +855,28 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   /* On phones the angle strip is the pinned bar; this header scrolls with the page. */
   .results-head { position: static; padding-top: 18px; }
   #result-count { font-size: 26px; }
+  /* The angle strip is the pinned bar on phones; the tabs scroll with the page. */
+  .tabs { position: static; --tabs-h: 48px; gap: 22px; }
+  .tab { font-size: 18px; }
+  .tabs .theme-toggle { padding: 0 9px; }
+  .faq-head h2 { font-size: 26px; }
+  .faq-body { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 18px; }
+  .faq-index { display: none; }
+  .board-head h2 { font-size: 26px; }
+  .board-head .btn { width: 100%; }
+  .board-search { max-width: none; flex-basis: 100%; }
+  .board-controls .seg { flex: 1 1 auto; }
+  .board-controls .seg > button { flex: 1; justify-content: center; padding: 0 8px; }
+  .board-select { flex: 1 1 140px; }
+  .thread { grid-template-columns: 44px minmax(0, 1fr); gap: 14px; }
+  .thread .votes { width: 44px; }
+  .thread-title { font-size: 18px; }
+  .compose { padding: 14px; }
+  .thread-top { grid-template-columns: 50px minmax(0, 1fr); gap: 14px; }
+  .votes.big { width: 50px; }
+  .thread-page-title { font-size: 24px; }
+  .qa h4 { font-size: 19px; }
+  .qa { scroll-margin-top: 150px; }   /* clears the pinned angle strip */
   /* The toolbar takes its own row; panels span it instead of hanging off one button. */
   .toolbar { position: relative; width: 100%; justify-content: flex-start; margin-top: 0; }
   .menu { position: static; }
@@ -540,6 +886,13 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   .viewer-body { flex-direction: column; overflow-y: auto; }
   #viewer-stage { width: 100%; height: 56vh; border-right: 0; border-bottom: var(--rule) solid var(--ink); }
   .viewer-info { width: 100%; }
+}
+
+/* Phones: three tabs and the theme button share one row; the button keeps only its icon. */
+@media (max-width: 560px) {
+  .tabs { gap: 16px; }
+  .tab { font-size: 17px; }
+  .tabs .theme-toggle #theme-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

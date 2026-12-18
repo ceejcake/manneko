@@ -256,15 +256,6 @@ class TurnFloorTest(unittest.TestCase):
                              opts=opts):
             self.assertEqual(ep._analyze(("x.png", "x.png"), img)[1], [])
 
-    def test_app_passes_landmark_min_score(self):
-        from manneko import app
-        img = np.zeros((400, 400, 3), np.uint8)
-        img[0, 0] = (0, 0, 255)
-        faces = {180: [((50, 50, 150, 150), .9, confident_kps(.5))]}
-        service = app.PoseService(FakeDetector(400, 400, faces), dict(ep.DEFAULT_TEMPLATE), .6, .5, 3.0, turns=True)
-        res = service.analyze(cv2.imencode(".png", img)[1].tobytes(), "x.png")
-        self.assertEqual(res["faces"], [])
-
 
 class FuseWrapTest(unittest.TestCase):
 
@@ -547,53 +538,6 @@ class PredictTurnTest(unittest.TestCase):
             # The same as finding the tilt without the hint.
             r0, _ = pn.predict(MarkerModel(), picture[None], "cpu")
             self.assertAlmostEqual(float(wrap(pn.matrix_to_angles_np(r0)[0, 2] - roll)), 0, delta=2)
-
-
-class AppTurnsTest(unittest.TestCase):
-    """PoseService.analyze with --turns: a turned face comes back in the original picture."""
-
-    W = H = 400
-
-    def _analyze(self, faces, turns):
-        from manneko import app
-        img = np.zeros((self.H, self.W, 3), np.uint8)
-        img[0, 0] = (0, 0, 255)
-        det = FakeDetector(self.W, self.H, faces)
-        service = app.PoseService(det, dict(ep.DEFAULT_TEMPLATE), .3, .5, 3.0, turns=turns)
-        return service.analyze(cv2.imencode(".png", img)[1].tobytes(), "x.png")
-
-    def test_turned_face_lines_up(self):
-        box, score, seen = AnalyzeTest._face(None, 20, 5, 175, 180, .95)
-        res = self._analyze({180: [(box, score, seen)]}, turns=True)
-        self.assertEqual(len(res["faces"]), 1)
-        f = res["faces"][0]
-        self.assertEqual(f["turn"], 180)
-        np.testing.assert_allclose(f["bbox"], box, atol=1e-6)
-        kps = np.array(f["keypoints"])
-        # 180 is its own inverse, so the test's own helper maps the turned points back.
-        original = np.c_[turn_points(seen[:, :2], 180, self.W, self.H), seen[:, 2]]
-        np.testing.assert_allclose(kps, original, atol=1e-6)
-        self.assertTrue((kps[:, 0] >= box[0] - 1).all() and (kps[:, 0] <= box[2] + 1).all())
-        p = f["pose"]
-        np.testing.assert_allclose([p["yaw"], p["pitch"], p["roll"]], [20, 5, 175], atol=2)
-        self.assertAlmostEqual(float(wrap(f["heuristic"]["roll"] - 175)), 0, delta=5)
-        # The sphere: R, t with the response's K put the template points onto the returned points.
-        K = np.array(res["K"])
-        names = list(f["points"])
-        obj = np.array([res["template"][n] for n in names], float)
-        proj = cv2.projectPoints(obj, cv2.Rodrigues(np.array(p["R"]))[0], np.array(p["t"]), K, None)[0][:, 0]
-        pts = np.array([f["points"][n] for n in names])
-        self.assertLess(np.median(np.linalg.norm(proj - pts, axis=1)), 3)
-        # Without --turns the upside-down face is not found, as before.
-        self.assertEqual(self._analyze({180: [(box, score, seen)]}, turns=False)["faces"], [])
-
-    def test_upright_response_unchanged_by_turns(self):
-        up = AnalyzeTest._face(None, 10, 0, 5, 0, .9)
-        plain = self._analyze({0: [up]}, turns=False)
-        turned = self._analyze({0: [up]}, turns=True)
-        self.assertNotIn("turn", plain["faces"][0])
-        self.assertEqual([f.pop("turn") for f in turned["faces"]], [0])
-        self.assertEqual(json.dumps(plain, sort_keys=True), json.dumps(turned, sort_keys=True))
 
 
 class MeasureTurnsTest(unittest.TestCase):

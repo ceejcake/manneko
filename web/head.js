@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-// Shared head geometry for the pose checker (app.js) and the reference browser (browse.js).
+// Shared head geometry for the reference browser (browse.js) and the review page (train.js).
 
 // ---------------------------------------------------------------------------
 // Geometry & math (head coordinates match estimate_pose.py:

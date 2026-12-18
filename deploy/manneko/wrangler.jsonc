@@ -17,5 +17,9 @@
   },
   "r2_buckets": [
     { "binding": "IMAGES", "bucket_name": "manneko" }
+  ],
+  // The Bugs & suggestions board (board.js, board.sql; made by board_setup.ps1).
+  "d1_databases": [
+    { "binding": "BOARD", "database_name": "manneko-board", "database_id": "2aa109da-b39a-4885-8b32-747aa0f05deb" }
   ]
 }

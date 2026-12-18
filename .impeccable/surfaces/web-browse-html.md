@@ -7,7 +7,7 @@ related_targets: ["web/browse.css","web/browse.js"]
 
 # Reference browser: surface brief
 
-Scope: `web/browse.html` (with `browse.css` and `browse.js`) and its viewer dialog. Mode: Operate. Visual redesign only, so behaviour, data and filtering logic are unchanged. The pose checker (`web/index.html`) is out of scope and must look the same afterwards, because `style.css` is shared.
+Scope: `web/browse.html` (with `browse.css` and `browse.js`) and its viewer dialog. Mode: Operate. Visual redesign only, so behaviour, data and filtering logic are unchanged.
 
 Audience and job: art students and hobbyists practising anime head construction. They use it on a desktop beside a drawing app, or on a laptop, tablet or phone beside a sketchbook. They set an angle (often a hard one) and study real drawings at that angle.
 

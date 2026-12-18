@@ -139,7 +139,7 @@ The Reference browser is a printed study plate from a two-colour drawing manual.
 
 Density is that of a manual page: compact type, tabular numerals, firm 1.5px rules dividing panels, and no ornament that does not carry information. Where a pattern appears (hatching, dotting), it is an encoding. Dark mode is the reversed plate: an ink ground, paper-coloured line, a lifted vermilion and a deep vermilion-brown tint. The system refuses the dark gallery with filter chips floating over the art.
 
-The system is recorded from the shipped Reference browser (`web/browse.html`, `web/browse.css`, `web/browse.js`). The Pose checker (`web/index.html`, `web/style.css`) is a separate private labelling tool that keeps its older dark look; it is outside this system and none of these rules apply to it.
+The system is recorded from the shipped Reference browser (`web/browse.html`, `web/browse.css`, `web/browse.js`).
 
 **Key Characteristics:**
 - Two inks only: plate ink and one vermilion spot, with a pale vermilion tint for the settings rail.
@@ -204,7 +204,7 @@ A two-panel plate with no masthead. A full-height 320px rail on the left (tint g
 
 The rail runs top to bottom: the brand (a 132px dashed logo slot holding the product name, reserved for the owner's logo), the 3D head (16:10, in a ruled paper box with the head-style select in its corner), the three Y/P/R readout cells, the coverage chart with its legend and margin note, then collapsible sections Filters (including search) and Dev tools. Rail padding is 20px; sections are separated by full-width ink rules with 10px summary padding and 18px under an open section.
 
-Results open with a header row: the count headline and a one-line active-settings summary on the left; on the right a toolbar of square ruled controls, 34px tall: Range, Sort and Practice dropdowns (each a button with a drawn chevron opening a 320px tint panel, ruled in ink, anchored to the button's right edge), the images-per-row control (− n +), and the theme toggle. The row is ruled off below. Then the figure grid: auto-fill columns of at least 150px (six at 1440px, five at 1280px) until the visitor presses − or +, which fixes the count (remembered in `refBrowserCols`; double-clicking the number returns to auto-fill). 26px row gap and 16px column gap, results padding 24px 32px 40px. Below 140px a tile drops its byline and swatch; below 100px the caption goes entirely.
+The results side opens with a tab row, its pages chosen by the address hash (`tabs.js`): References, FAQ and Bugs & suggestions, in Archivo Narrow 700 19px (17px on phones, where the theme toggle keeps only its icon), the current one ink with a 4px ink bar on the row's rule, the others secondary ink; the theme toggle ends the row. The row is 50px and sticky. The rail is the same on every page. Under References, a header row: the count headline and a one-line active-settings summary on the left; on the right a toolbar of square ruled controls, 34px tall: Range, Sort and Practice dropdowns (each a button with a drawn chevron opening a 320px tint panel, ruled in ink, anchored to the button's right edge), and the images-per-row control (− n +). The row is ruled off below and sticks under the tabs. Then the figure grid: auto-fill columns of at least 150px (six at 1440px, five at 1280px) until the visitor presses − or +, which fixes the count (remembered in `refBrowserCols`; double-clicking the number returns to auto-fill). 26px row gap and 16px column gap, results padding 24px 32px 40px. Below 140px a tile drops its byline and swatch; below 100px the caption goes entirely.
 
 The spacing rhythm is small and stepped (4, 6, 8, 10, 14, 18, 20, 24, 28px). Gaps inside a caption or control are 6–8px; between blocks in the rail, 14–18px.
 
@@ -261,7 +261,31 @@ Native disclosure rows: a full-width ink rule above, headline type, and a drawn 
 Dev-only controls are a step below the learner's. In the rail, the Dev tools section uses a UI-weight 14px summary in tint ink instead of headline type, at 13px. In the viewer, dev controls sit under a 1px dashed rule-grey divider, as 28px buttons with a 1px rule-grey border, secondary-ink text and transparent face, hovering to a secondary-ink fill.
 
 ### Brand and theme toggle
-There is no masthead. The brand heads the rail: a 132px-tall dashed rule-grey frame, a placeholder reserved for the owner's logo, with the product name (the page's h1) centred in Archivo Narrow 700 30px. The theme toggle ends the results-header toolbar. Light is the default on first visit, whatever the system colour scheme; the toggle saves the choice in `localStorage` (`refBrowserTheme`); `?theme=light|dark` overrides both for previews. The theme is applied before first paint.
+There is no masthead. The brand heads the rail: a 132px-tall dashed rule-grey frame, a placeholder reserved for the owner's logo, with the product name (the page's h1) centred in Archivo Narrow 700 30px. The theme toggle ends the tab row. Light is the default on first visit, whatever the system colour scheme; the toggle saves the choice in `localStorage` (`refBrowserTheme`); `?theme=light|dark` overrides both for previews. The theme is applied before first paint.
+
+### FAQ page
+A reading page inside the same shell. A 34px "Questions" headline with a note line, ruled off; then a 210px sticky question index (grouped, a 1.5px ink rule on its left, the question in view marked by a 4px ink bar and 600 weight) beside a 68ch column of answers. Groups are headed in 15px condensed secondary ink over an ink rule; each question is Archivo Narrow 700 21px with 15px/1.6 body under it, divided by 1px rule-grey hairlines. Confidence is explained with the real swatches. A quiet "Show me" button with a drawn left arrow outlines the rail part the answer is about (3px ink outline that closes in from 14px, 1.8s); on phones it opens the settings sheet first. `#faq-<id>` links straight to a question.
+
+### Bugs & suggestions board
+The third tab (`board.js`; `#board`, `#board-<n>` for one post). It has the same 34px headline and note as the FAQ, with a primary "New post" button on the right. Under it is a row of controls:
+- a search field;
+- a segmented All / Bugs / Suggestions / Other choice (ruled boxes that share their rules, the chosen one ink);
+- Status and Order (Top, Newest, Latest activity) selects.
+
+Posts are a ruled list, 84ch wide.
+- **Each post** leads with its votes: a 46px ruled column holding an up arrow, the score (upvotes minus downvotes) in Archivo Narrow 700 19px, and a down arrow. The arrow you pressed fills with ink, and that ink fill means it is yours; pressing it again takes the vote back. Beside the votes are the title (Archivo Narrow 700 20px), a two-line excerpt, and a meta line.
+- **Meta line:** flair (Bug, Suggestion or Other) in condensed caps; status as a small ruled caps box (Planned outlined, Fixed ink-filled, Duplicate / Won't do / Hidden dashed in rule grey); number, author and age.
+- **The maker** shows as a small ink-filled "Maker" tag in place of a name.
+
+New post opens a ruled panel on raised paper. As the title is typed, an "Already posted?" list, with a 4px ink rule on its left, shows the most similar posts with their own vote columns. One post's page shows:
+- a bigger vote column beside the title (56px wide, score 25px);
+- the body, with the visitor's own line breaks;
+- comments divided by hairlines, then the comment form;
+- for the maker, a dashed-ruled Maker panel.
+
+There is no colour anywhere on the board beyond ink and paper. When the maker is signed in, a dashed-ruled "Face reports" panel follows the list. It has one row per reported face: the 72px crop, the key and count, the reasons as ruled caps boxes, the angle shown, and notes set off by a rule-grey bar. A "Done" button ends each row.
+
+The viewer's actions end with a quiet "Report" link (`report.js`). It opens a small ruled form on raised paper under the actions: three reasons as radio buttons, an optional note, and "Send report". After sending, the form is replaced by a bold thank-you line.
 
 ### Viewer Dialog
 A ruled paper dialog (up to 1120px) over the scrim. Left, a grab-to-pan stage on the stage ground with 32px ruled square tool buttons at bottom right. Right, a 330px info panel: a 40px mini head beside the Y/P/R readout in 28px condensed ink, the Δ line, artist and metadata, the confidence swatch, then actions with the primary button full width.
@@ -286,4 +310,3 @@ A ruled paper dialog (up to 1120px) over the scrim. Left, a grab-to-pan stage on
 - **Don't** add paper texture, grain or halftone as decoration; hatching and dotting are reserved for the confidence encoding.
 - **Don't** set text in rule grey.
 - **Don't** float filter chips or controls over the artwork; settings live in the rail (or the narrow-screen sheet).
-- **Don't** apply this system to the Pose checker, which is a separate private tool with its own look.

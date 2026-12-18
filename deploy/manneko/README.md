@@ -63,7 +63,7 @@ Keep / skip and angle review without this PC: the page works from a queue picked
 time, and keeps the answers in R2 until they are imported. Run from the repo root, like the deploy:
 
 1. `.venv-gpu\Scripts\python.exe deploy\manneko\train_pack.py` picks the faces (1,200 Keep / skip,
-   the way the keep-skip-all page picks them; 400 angle reviews from the pose checker's Review
+   the way the keep-skip-all page picks them; 400 angle reviews from the review page's Review
    queue, each started from the v4 network's estimate: it needs `models/pose_net/v4_step3000.pt`
    from the `pose-net-v4` release, else the v2 angles stay, which read many turned heads as
    upright), uploads their crops to `train/img/` and the queue to `train/pack.json`.
@@ -80,3 +80,35 @@ The page itself is public, but its queue, images and answers need the training k
 secret `TRAIN_KEY` (`npx wrangler secret put TRAIN_KEY` in this folder; a copy is in `train.env`,
 gitignored). The phone sends it once and gets a 90-day cookie. Changing the secret signs every
 phone out.
+
+## Bugs & suggestions board
+
+The site's Bugs & suggestions tab is a public board. Anyone can read it, post with a Bug,
+Suggestion or Other flair, comment, and upvote or downvote posts (one vote per post per browser),
+with no account. Posts are ordered by score (upvotes minus downvotes) unless the visitor picks
+another order. While someone types a
+title, the form shows similar posts that are already there. The Worker serves it at
+`/manneko/api/board/` (`board.js`), and the posts are kept in a Cloudflare D1 database
+(`board.sql`).
+
+- **Setup, once:** run `.\deploy\manneko\board_setup.ps1`, then deploy as usual. It creates the
+  `manneko-board` database, adds it to `wrangler.jsonc`, and makes the tables. Until the setup
+  runs, the tab says the board isn't open yet.
+- **Moderating:** use "Maker sign-in" at the foot of the board with the training key (`TRAIN_KEY`),
+  or a separate `BOARD_KEY` secret. Signed in, you can set a post's status (Planned, Fixed,
+  Duplicate of #n, Won't do), hide or show a post or a comment, and your posts and comments are
+  marked Maker. Nothing is ever deleted.
+- **Face reports:** the viewer has a Report button for the face on screen. The visitor picks a
+  reason: the angle doesn't match, not a good reference, or something else. They can add a note.
+  Reports go to the same database, and only the maker can read them. When you're signed in, the
+  board lists the open ones under "Face reports", one row per face, most reported first. Each row
+  shows the face's key, crop, reasons, the angle that was shown, and any notes. "Done" closes all
+  of that face's reports.
+- **Spam:** each visitor can make 5 posts, 20 comments, 60 votes and 30 face reports an hour. Visitors are
+  counted by a salted hash of their address, and the address itself is never stored. A hidden
+  form field catches simple bots. For a stronger check, add a free Turnstile widget:
+  `board_setup.ps1 -TurnstileSiteKey … -TurnstileSecret …`.
+- **Local testing:** the local app (`manneko.app`) has no board, so there the tab says it can't
+  be reached. To test the board, run the Worker with `npx wrangler dev`, using a config that adds
+  a local D1 binding and `"vars": {"DEV": "1"}`. Then open the page with
+  `?boardapi=http://localhost:8787/manneko/api/board`.

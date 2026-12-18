@@ -117,7 +117,7 @@
 
         <details class="section dev">
           <summary>Dev tools</summary>
-          <a class="dev-link" href="index.html">Pose checker</a>
+          <a class="dev-link" href="train.html">Review poses</a>
           <label class="field" for="scope">Scope
             <select class="select" id="scope"><option value="angle">Current angle</option><option value="library">All angles</option></select>
           </label>
@@ -155,7 +155,20 @@
       </div>
     </aside>
 
-    <section class="results" aria-labelledby="result-count">
+    <section class="results" id="results">
+      <!-- Pages of the results side (tabs.js). The rail on the left stays the same on every one. -->
+      <nav class="tabs" aria-label="Pages">
+        <a class="tab" href="#" data-view="refs">References</a>
+        <a class="tab" href="#faq" data-view="faq">FAQ</a>
+        <a class="tab" href="#board" data-view="board">Bugs &amp; suggestions</a>
+        <button class="theme-toggle" id="theme-toggle" type="button">
+          <svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg>
+          <svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>
+          <span id="theme-label">Dark mode</span>
+        </button>
+      </nav>
+
+      <div class="view" id="view-refs" aria-labelledby="result-count">
       <div class="results-head">
         <div class="results-title">
           <h2 id="result-count" aria-live="polite">Loading references</h2>
@@ -205,16 +218,213 @@
             <output id="cols-n" aria-live="polite" title="Images per row"></output>
             <button type="button" id="cols-plus" aria-label="More images per row"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button>
           </div>
-          <button class="theme-toggle" id="theme-toggle" type="button">
-            <svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg>
-            <svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>
-            <span id="theme-label">Dark mode</span>
-          </button>
         </div>
       </div>
       <div id="empty" class="empty" hidden></div>
       <div id="grid" class="grid" tabindex="-1"></div>
       <div class="more-row"><button class="btn" id="more" type="button" hidden>Show more</button></div>
+      </div>
+
+      <!-- FAQ. Draft answers written from how the site works today: rewrite them freely.
+           A "Show me" button outlines the part of the rail its answer talks about (data-point). -->
+      <article class="view faq" id="view-faq" aria-labelledby="faq-title" hidden>
+        <header class="faq-head">
+          <h2 id="faq-title">Questions</h2>
+          <p class="faq-note">Not answered here? Ask on the <a href="#board">Bugs &amp; suggestions</a> board.</p>
+        </header>
+
+        <div class="faq-body">
+          <nav class="faq-index" aria-label="Questions on this page"></nav>
+
+          <div class="faq-list">
+            <section class="faq-group" aria-labelledby="faq-art">
+              <h3 id="faq-art">About the art</h3>
+
+              <div class="qa" id="ai">
+                <h4>Is any of the art used ran through AI/LLMs?</h4>
+                <p>Absolutely not. I trained a model myself that guesstimates the face angles through machine learning with human feedback, and it all ran locally on my PC. At no point in the process did I run any art through ChatGPT, Claude, Gemini, or any other LLM or generative AI. So don’t worry about that!</p>
+              </div>
+
+              <div class="qa" id="sources">
+                <h4>Where are the images sourced from?</h4>
+                <p>Currently, the images are a mixture of Danbooru, Pixiv, and my 30 thousand Twitter likes. The top 100 weekly artworks from Pixiv were back downloaded until 2020, and Danbooru I just picked tags I wanted to download as my initial test batch. If you noticed that there seems to be an abundance of Chainsaw Man within the references, that would be from my Twitter likes probably. After downloading, images were run through a quality model which I trained to weed out images that wouldn’t be good references (more due to covered faces/stylized anatomy rather than “poor” art). If you would not like your art on this website, please email me at <a href="mailto:hi@hyoseong.dev">hi@hyoseong.dev</a>.</p>
+              </div>
+            </section>
+
+            <section class="faq-group" aria-labelledby="faq-using">
+              <h3 id="faq-using">Using Manneko</h3>
+
+              <div class="qa" id="set-angle">
+                <h4>How do I find references for an angle?</h4>
+                <p>Turn the head on the left. Drag to turn it, hold <kbd>Shift</kbd> and drag to tilt it, and double-click to face it front again. You can also type the angle into the Yaw, Pitch and Roll boxes under it. The figures change as you turn.</p>
+                <button class="btn quiet point" type="button" data-point=".head-box">Show me the head</button>
+              </div>
+
+              <div class="qa" id="yaw-pitch-roll">
+                <h4>What do yaw, pitch and roll mean?</h4>
+                <dl class="axes">
+                  <div><dt>Yaw</dt><dd>Turning left or right. Plus means the face is turned toward the right of the picture.</dd></div>
+                  <div><dt>Pitch</dt><dd>Looking up or down. Plus means looking up.</dd></div>
+                  <div><dt>Roll</dt><dd>Tilting the head to one side. Plus means tilted clockwise.</dd></div>
+                </dl>
+                <button class="btn quiet point" type="button" data-point=".cells">Show me the numbers</button>
+              </div>
+
+              <div class="qa" id="how-close">
+                <h4>How close to my angle are the figures?</h4>
+                <p>Range, at the top of the references, sets how far a figure may be from your angle on each axis. It starts at 10° either way for yaw and pitch, with roll ignored. Each figure's caption gives its own angle, and Δ is how far it is from yours.</p>
+              </div>
+
+              <div class="qa" id="few-references">
+                <h4>Why are there so few figures at some angles?</h4>
+                <p>Some angles are simply drawn less often: strong up-tilts, strong down-tilts and near-profiles most of all. The chart on the left shows where the drawings are. Each small head is one 15° step of yaw and pitch, a bigger head means more drawings, and a dot means none. Click a head to jump to that angle.</p>
+                <button class="btn quiet point" type="button" data-point=".chart">Show me the chart</button>
+              </div>
+
+              <div class="qa" id="filters">
+                <h4>Can I look for one character or artist?</h4>
+                <p>Yes. Open Filters on the left and type an artist, character or series. The other filters narrow the figures down further, for example by expression.</p>
+                <button class="btn quiet point" type="button" data-point=".rail-more .section">Show me the filters</button>
+              </div>
+
+              <div class="qa" id="mirrored">
+                <h4>What does “Mirrored” mean on a figure?</h4>
+                <p>The picture is shown flipped. A drawing turned to the left, flipped, is a drawing turned to the right, so mirroring fills in angles that would otherwise have fewer figures. You can turn it off under Range.</p>
+              </div>
+
+              <div class="qa" id="practice">
+                <h4>Is there a way to practise with it?</h4>
+                <p>Practice, at the top of the references, runs timed practice through the figures you are looking at, and keeps the drawings you save. It is kept in this browser.</p>
+              </div>
+            </section>
+
+            <section class="faq-group" aria-labelledby="faq-angles">
+              <h3 id="faq-angles">About the angles</h3>
+
+              <div class="qa" id="accuracy">
+                <h4>How accurate are the angles?</h4>
+                <p>Every angle is an estimate made by the computer, not measured by hand. Two methods estimate each face, one from points on the face and one from the whole picture, and the swatch beside each figure mostly says how well they agree: <span class="conf-word"><span class="sw sw-high"></span>solid</span> is high confidence, <span class="conf-word"><span class="sw sw-medium"></span>hatched</span> medium and <span class="conf-word"><span class="sw sw-low"></span>dotted</span> low. Confidence is a ranking, not a percentage of being right.</p>
+                <p>Two kinds of angle are the hardest to trust. Near-profiles (70° to 90° of yaw) are fitted, not checked, and faces looking up can be confused with faces drawn with short, big-eyed proportions.</p>
+              </div>
+
+              <div class="qa" id="wrong-angle">
+                <h4>I found a reference that doesn’t match the angle / face is mostly covered</h4>
+                <p>Please click on it and report it for the allotted reason. I will then look at it manually, see what went wrong, and adjust the site to prevent this mistake from happening in the first place. Again, we are still in beta so the model isn’t perfect!!</p>
+              </div>
+            </section>
+
+            <section class="faq-group" aria-labelledby="faq-about">
+              <h3 id="faq-about">About Manneko</h3>
+
+              <div class="qa" id="who">
+                <h4>Who are you?</h4>
+                <p>My name is hyoseong. I am currently a student at UCI and an amateur/hobbyist artist. I don’t have plans to become a professional artist but I still thought this site would be useful :D</p>
+              </div>
+
+              <div class="qa" id="feedback">
+                <h4>I found a bug or I have a suggestion, where can I send it?</h4>
+                <p>There is a forum through the website on the “<a href="#board">Bugs &amp; suggestions</a>” tab on the top.</p>
+              </div>
+
+              <div class="qa" id="name">
+                <h4>What does the name mean?</h4>
+                <p>Mannequin-neko: the posable drawing mannequin, and <i lang="ja-Latn">neko</i>, cat.</p>
+              </div>
+
+              <div class="qa" id="account">
+                <h4>Do I need an account?</h4>
+                <p>No. Your settings, practice and saved drawings are kept in this browser, so they will not follow you to another device.</p>
+              </div>
+            </section>
+          </div>
+        </div>
+      </article>
+
+      <!-- Bugs & suggestions: a public board (board.js; the Worker keeps it in deploy/manneko/board.js). -->
+      <section class="view board" id="view-board" aria-labelledby="board-title" hidden>
+        <header class="board-head">
+          <div>
+            <h2 id="board-title">Bugs &amp; suggestions</h2>
+            <p class="faq-note">Everyone can read this board. Search first: if it is already here, upvote it instead of posting it again.</p>
+          </div>
+          <button class="btn primary" id="board-new" type="button" aria-expanded="false" aria-controls="board-compose">New post</button>
+        </header>
+
+        <form class="compose" id="board-compose" hidden novalidate>
+          <h3 class="compose-title">New post</h3>
+          <fieldset class="seg kinds">
+            <legend class="visually-hidden">Kind of post</legend>
+            <label><input type="radio" name="kind" value="bug" required> Bug</label>
+            <label><input type="radio" name="kind" value="suggestion" required> Suggestion</label>
+            <label><input type="radio" name="kind" value="other" required> Other</label>
+          </fieldset>
+          <label class="bfield">Title
+            <input class="input" name="title" maxlength="120" required autocomplete="off" placeholder="A few words that sum it up">
+          </label>
+          <div class="similar" id="board-similar" hidden>
+            <p>Already posted? Upvote it instead.</p>
+            <ol></ol>
+          </div>
+          <label class="bfield">Details
+            <textarea class="input" name="body" rows="6" maxlength="4000" placeholder="Choose Bug, Suggestion or Other first."></textarea>
+          </label>
+          <label class="bfield"><span class="bfield-label">Your name <span>(optional, shown with the post)</span></span>
+            <input class="input" name="name" maxlength="40" autocomplete="nickname">
+          </label>
+          <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+          <div class="ts-slot"></div>
+          <p class="form-msg" role="status"></p>
+          <div class="form-actions">
+            <button class="btn primary" type="submit">Post</button>
+            <button class="btn quiet" type="button" data-cancel>Cancel</button>
+            <p class="form-note">Posts are public. Leave out anything personal.</p>
+          </div>
+        </form>
+
+        <div id="board-list">
+          <div class="board-controls">
+            <input class="input board-search" type="search" id="board-search" placeholder="Search posts" aria-label="Search posts" autocomplete="off">
+            <div class="seg" role="group" aria-label="Kind">
+              <button type="button" data-kind="all" aria-pressed="true">All</button>
+              <button type="button" data-kind="bug" aria-pressed="false">Bugs</button>
+              <button type="button" data-kind="suggestion" aria-pressed="false">Suggestions</button>
+              <button type="button" data-kind="other" aria-pressed="false">Other</button>
+            </div>
+            <select class="select board-select" id="board-status" aria-label="Status">
+              <option value="todo">Not done yet</option>
+              <option value="all">Everything</option>
+              <option value="planned">Planned</option>
+              <option value="fixed">Fixed</option>
+            </select>
+            <select class="select board-select" id="board-sort" aria-label="Order">
+              <option value="votes">Top</option>
+              <option value="new">Newest</option>
+              <option value="active">Latest activity</option>
+            </select>
+          </div>
+          <p class="board-msg" id="board-msg" role="status"></p>
+          <ol class="threads" id="board-threads"></ol>
+          <p class="more-row" id="board-more-row" hidden><button class="btn" id="board-more" type="button">Show more</button></p>
+
+          <!-- Maker only: faces visitors reported from the viewer (report.js). -->
+          <section class="reports" id="board-reports" aria-labelledby="reports-title" hidden>
+            <h3 id="reports-title">Face reports</h3>
+            <p class="board-msg" id="reports-msg" role="status"></p>
+            <ol class="report-list" id="report-list"></ol>
+          </section>
+        </div>
+
+        <article class="thread-page" id="board-thread" hidden aria-live="polite"></article>
+
+        <footer class="board-foot">
+          <button class="btn quiet" id="board-maker" type="button">Maker sign-in</button>
+          <form class="maker-form" id="board-maker-form" hidden>
+            <label class="bfield">Maker key <input class="input" type="password" name="key" autocomplete="current-password" required></label>
+            <button class="btn" type="submit">Sign in</button>
+            <p class="form-msg" role="status"></p>
+          </form>
+        </footer>
+      </section>
     </section>
   </main>
 
@@ -240,7 +450,24 @@
           <button class="btn primary" id="viewer-use" type="button">Use this angle</button>
           <a id="viewer-link" class="btn" target="_blank" rel="noopener">Open on Danbooru</a>
           <button class="btn quiet" id="viewer-close" type="button">Close</button>
+          <button class="btn quiet" id="viewer-report" type="button" aria-expanded="false" aria-controls="report-form">Report</button>
         </div>
+        <!-- Report a face (report.js): the reports go to the maker, who sees them on the board. -->
+        <form class="report-form" id="report-form" hidden novalidate>
+          <fieldset>
+            <legend>What’s wrong with this face?</legend>
+            <label class="check"><input type="radio" name="reason" value="angle"> The angle doesn’t match</label>
+            <label class="check"><input type="radio" name="reason" value="reference"> Not a good reference</label>
+            <label class="check"><input type="radio" name="reason" value="other"> Something else</label>
+          </fieldset>
+          <label class="bfield"><span class="bfield-label">Anything to add? <span>(optional)</span></span>
+            <textarea class="input" name="note" rows="3" maxlength="1000"></textarea>
+          </label>
+          <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+          <p class="form-msg" role="status"></p>
+          <div class="form-actions"><button class="btn primary" type="submit">Send report</button></div>
+        </form>
+        <p class="report-done note" id="report-done" role="status" hidden></p>
         <p class="note" id="viewer-help">Scroll to zoom · drag to pan · double-click to switch face and whole image · ← → to browse · Esc to close</p>
 
         <div class="viewer-dev">
@@ -272,6 +499,28 @@
         </div>
       </div>
     </div>
+  </dialog>
+
+  <!-- First visit only (welcome.js). The tile is one piece of the logo; commissioned mascot
+       art is meant to take its place later. -->
+  <dialog class="welcome" id="welcome" aria-labelledby="welcome-title">
+    <header class="welcome-head">
+      <div class="welcome-tile" aria-hidden="true"></div>
+      <hgroup>
+        <h2 class="welcome-title" id="welcome-title">Welcome to Manneko!</h2>
+        <p class="welcome-say">(mannequin-neko)</p>
+      </hgroup>
+      <form method="dialog"><button class="welcome-close" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2 12 12M12 2 2 12"/></svg></button></form>
+    </header>
+    <div class="welcome-body">
+      <p>Manneko is a place to easily find anime-style references for any angle you want. Simply just rotate the head and the site will fetch hundreds of matching references. You can also filter by character, expression, and much more in the filters tab on the left. If you have any other questions, check the <a data-link="faq">FAQ page</a>!!</p>
+      <p>If you see a face that doesn't match the angle and/or is just not a good reference, please click on it and report it with the allotted reason so I can look at what happened!</p>
+      <p class="welcome-beta">Keep in mind that Manneko is still in early beta, and is completely built and maintained by me. Any bugs, feedback, or suggestions should be posted on the <a href="#board">Bugs &amp; suggestions</a> board.</p>
+    </div>
+    <form method="dialog" class="welcome-foot">
+      <p class="welcome-sign">Have fun!!</p>
+      <button class="btn primary" autofocus>Start browsing</button>
+    </form>
   </dialog>
 
   <script type="module" src="browse.js"></script>

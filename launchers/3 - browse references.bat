@@ -10,5 +10,5 @@ if not exist "%PY%" (
     pause
     exit /b 1
 )
-"%PY%" -m manneko.app --no-detector
+"%PY%" -m manneko.app
 pause

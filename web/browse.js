@@ -1,3 +1,7 @@
+import "./welcome.js";
+import "./tabs.js";
+import "./board.js";
+import "./report.js";
 import { removals } from "./remove.js";
 import { turnBox } from "./orientation.js";
 import { qualityControls } from "./quality.js";
@@ -686,6 +690,8 @@ function openViewer(i) {
     $("quality-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · Shuffled library · Skip defers this face`;
   }
   showImage(r);
+  // The viewer's Report button (report.js) reports the face on screen.
+  $("viewer").dispatchEvent(new CustomEvent("viewerface", { detail: r }));
   const band = confidenceBand(r);
   $("viewer-angles").innerHTML = `<div class="v-angle">${miniHead(r)}
       <div class="v-nums">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</div></div>

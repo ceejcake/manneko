@@ -1,6 +1,9 @@
 // hyoseong.dev/manneko: the public reference browser.
 // The page, scripts and data are this Worker's static assets (dist/manneko/site); full views
-// (img/) and grid crops (thumb/) come from the R2 bucket. Read-only: anything but GET/HEAD is refused.
+// (img/) and grid crops (thumb/) come from the R2 bucket. Read-only apart from the training page
+// and the bugs & suggestions board (board.js, /manneko/api/board/); anything else but GET/HEAD is refused.
+import { board } from "./board.js";
+
 const PREFIX = "/manneko";
 // Crops are WebP; the .jpg ones from before 2026-12-14 stay reachable for pages cached back then.
 const OBJECT = /^\/(img\/\d+\.webp|thumb\/\d+_\d+\.(?:webp|jpg))$/;
@@ -10,6 +13,7 @@ const OBJECT = /^\/(img\/\d+\.webp|thumb\/\d+_\d+\.(?:webp|jpg))$/;
 // sign-in cookie, which the page gets by sending the TRAIN_KEY secret once.
 const TRAIN = PREFIX + "/train";
 const COOKIE = "mk_train";
+const BOARD = PREFIX + "/api/board";
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
   status, headers: { "content-type": "application/json", "cache-control": "no-store" },
 });
@@ -97,6 +101,7 @@ export default {
       const res = await train(request, env, url.pathname.slice(TRAIN.length));
       if (res) return res;
     }
+    if (url.pathname.startsWith(BOARD + "/")) return board(request, env, url.pathname.slice(BOARD.length));
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     }

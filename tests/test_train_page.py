@@ -56,8 +56,8 @@ class TrainPageTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.queue = app.LabelQueue(self.data, self.labels, fitted=False)
-        service = app.PoseService(None, dict(ep.DEFAULT_TEMPLATE), .3, .5, 3.0)   # no detector needed
-        self.page = train_page.TrainPage(service, self.queue)
+        store = app.LabelStore(dict(ep.DEFAULT_TEMPLATE), 3.0)
+        self.page = train_page.TrainPage(store, self.queue)
 
     def rows(self, name):
         return repeats.read_jsonl(self.labels / name)

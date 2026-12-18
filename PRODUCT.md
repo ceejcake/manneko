@@ -10,7 +10,7 @@ web
 
 **Primary: learners practicing head construction.** Art students and hobbyists who draw anime-style heads and are studying construction (the Loomis method, the sphere) and drilling hard angles. Their job is to pick an angle, especially one they find difficult, and study how real artists drew a head at that angle.
 
-**Internal: the owner, as labeler.** The owner uses the Pose checker to check estimated poses, correct them, rate quality and save labels. This improves how far the reference angles can be trusted. It is a personal training tool and is not public for now.
+**Internal: the owner, as labeler.** The owner uses the review page (`web/train.html`) to check estimated poses, correct them, rate quality and save labels. This improves how far the reference angles can be trusted. It is a personal training tool and is not public for now.
 
 ## Product Purpose
 
@@ -18,7 +18,7 @@ The **Reference browser** (`web/browse.html`) is the product. A learner sets a h
 
 Success means a learner can reach any angle, including unusual ones like strong up-tilts and near-profiles, and find drawings at that angle that are clear enough to study, without searching image boards by hand.
 
-The **Pose checker** (`web/index.html`) and its label queue exist to make the browser's angles trustworthy. When the two compete for attention or effort, the browser wins.
+The **review page** (`web/train.html`) and its label queues exist to make the browser's angles trustworthy. When the two compete for attention or effort, the browser wins.
 
 ## Positioning
 
@@ -27,7 +27,7 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 ## Operating Context
 
 - Runs locally. A Python stdlib HTTP server (`manneko/app.py`, run as `python -m manneko.app`) serves vanilla JS pages with three.js (`web/vendor/three`), started from numbered Windows `.bat` launchers in `launchers/`. Default port 8000, with experimental variants on 8001.
-- `launchers/3 - browse references.bat` starts the browser alone with no detector, and it starts instantly. `launchers/2 - label faces.bat` also loads the anime face detector, which is slow on CPU.
+- `launchers/3 - browse references.bat` starts the browser, which starts instantly. Labeling happens on the review page (`/train.html`), opened from the browser's Dev tools.
 - The folder is portable between machines. Labels made on one machine merge back into the original with `python -m manneko.export_portable merge-back`.
 - The library is built by `manneko/pipeline/danbooru_pipeline.py` from the Danbooru2024 SFW dataset (`deepghs/danbooru2024-sfw`): filter, sample, download, estimate pose, select into `data/final.csv`.
 - The learner's loop: set an angle → narrow by tolerance, confidence, detail, face size, rating or search (artist, character, series) → open a face in the viewer, zoom to the face, rotate the view → rate quality or hide the face.
@@ -42,7 +42,7 @@ References are real, finished anime illustrations indexed by an estimated 3D hea
 - Side views from 70° to 90° are fitted estimates, not verified poses, and must be labeled that way.
 - **Terminology:** yaw (positive means turned to image right), pitch (positive means looking up), roll (positive means tilted clockwise). Also: Loomis head, sphere, landmarks, template fit, prediction ghost, pose confidence, reference quality / face detail.
 - **Dev-only controls:** the browser's curation and review controls (Reviews, Hidden only, My rating, quality ratings, Remove, the low-confidence review queue, Rate quality only) are development tools. They will not ship to learners on the public site. Exactly which of them, if any, remain for users is still undecided.
-- **Name and hosting:** the product is called Manneko; the reference browser is titled "Manneko" and the pose checker is still "Head Pose Checker". A public beta of the browser runs at hyoseong.dev/manneko (built by `deploy/manneko/`; see its README). It holds only quality-filtered, general-rated Danbooru images, with dev tools hidden. Image licensing and attribution beyond the Danbooru link and artist name are still unanswered.
+- **Name and hosting:** the product is called Manneko; the reference browser is titled "Manneko". The old pose checker page (`web/index.html`) was removed on 2026-12-17; its label queue lives on the review page. A public beta of the browser runs at hyoseong.dev/manneko (built by `deploy/manneko/`; see its README). It holds only quality-filtered, general-rated Danbooru images, with dev tools hidden. Image licensing and attribution beyond the Danbooru link and artist name are still unanswered.
 
 ## Evidence on Hand
 

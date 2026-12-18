@@ -49,7 +49,7 @@ SITE, BUCKET = OUT / "site", OUT / "bucket"
 VERSIONS = Path(__file__).with_name("model-versions.json")   # published model numbers (build_info)
 
 SCRIPTS = ["browse.js", "practice.js", "head.js", "orientation.js", "quality.js", "remove.js",
-           "aspects.js", "toolbar.js", "tag-filters.js", "filter-labels.js"]
+           "aspects.js", "toolbar.js", "tag-filters.js", "filter-labels.js", "welcome.js", "tabs.js", "links.js", "board.js", "board-api.js", "report.js"]
 STYLES = ["browse.css", "practice.css"]
 ENTRIES = ["browse.js", "toolbar.js"]        # the page's two <script type="module">, in order
 THREE = "vendor/three/build/three.module.js"
@@ -202,6 +202,8 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) 
     fonts = sorted(p.name for p in (SITE / "fonts").glob("*.woff2"))
     for font in fonts:
         css = replace_once(css, f'"fonts/{font}"', f'"{versioned("fonts/" + font)}"', "browse.css")
+    # The welcome popup's tile is cut from the logo: the same versioned file the page loads.
+    css = replace_once(css, '"brand/logo.webp"', f'"{versioned("brand/logo.webp")}"', "browse.css")
     (SITE / "app.css").write_text(css, encoding="utf8")
 
     # Page: the bundle and stylesheet instead of the separate files, and the data requested

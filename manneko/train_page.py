@@ -62,8 +62,8 @@ def crop_face(img: np.ndarray, bbox):
 
 
 class TrainPage:
-    def __init__(self, service, queue):
-        self.service, self.queue = service, queue
+    def __init__(self, store, queue):
+        self.store, self.queue = store, queue
         self.name = queue.labels_path.parent.name      # this library, as in an answer's key
         self._crops: OrderedDict[str, tuple[bytes, list, list]] = OrderedDict()
         self._origins = None    # image id -> pixiv / osu / twitter, for faces outside the browser
@@ -219,7 +219,7 @@ class TrainPage:
 
     # ------------------------------------------------------------------ answers
 
-    def _estimator(self) -> str:
+    def estimator(self) -> str:
         fitted = self.queue.fitted
         table = Path(fitted).parent.name.removeprefix("pose_") if fitted else "solver"
         return f"{table} library (local review)"   # the phone import writes "... (phone review)"
@@ -260,7 +260,7 @@ class TrainPage:
                    "note": "", "source": source}
         # A browser face: refuses one reserved for testing and records what the browser showed.
         self.queue.validate_review(payload)
-        self.service.save_label(payload, (data, path.name), estimator=self._estimator())
+        self.store.save_label(payload, (data, path.name), estimator=self.estimator())
         return f"Saved #{face['id']} · face {face['face'] + 1}"
 
     def save(self, body: dict) -> dict:

@@ -22,5 +22,5 @@ if errorlevel 1 (
     exit /b 1
 )
 echo.
-echo Done. Start the app with "2 - label faces.bat" or "3 - browse references.bat".
+echo Done. Start the app with "3 - browse references.bat".
 pause
