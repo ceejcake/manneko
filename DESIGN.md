@@ -147,7 +147,7 @@ The system is recorded from the shipped Reference browser (`web/browse.html`, `w
 - Confidence is encoded by fill: solid, hatched, dotted. Never by colour.
 - 1.5px ink rules, square corners everywhere, no shadows.
 - Condensed gothic for figures, readouts and headings; a plain sans for UI.
-- References are captioned figures: "Fig. N" and the artist on the first line, then the Y/P/R values with Δ and the face size.
+- References are captioned figures: "Fig. N" and the artist on the first line, then the angle as a point, (yaw°, pitch°, roll°) with no plus signs, with Δ and the face size.
 
 ## Colors
 
