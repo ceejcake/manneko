@@ -671,7 +671,9 @@ textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height:
 .mark.filter-mark.skip { background: #b3261e; color: #fff; }
 .card.filter-skipped .thumb img { opacity: .35; }
 
-.cap { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+/* Baseline, not centre: "Fig. N" and the artist are different faces and sizes. */
+.cap { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; min-width: 0; }
+.cap .sw { align-self: center; }
 .fig { font: 700 14px/1 var(--face-label); white-space: nowrap; }
 .mini { width: 18px; height: 18px; flex: none; overflow: visible; }
 .mini circle { fill: none; stroke: var(--ink); stroke-width: 1.3; }
@@ -681,7 +683,7 @@ textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height:
 .cap .sw { margin-left: auto; }
 .byline { display: flex; gap: 8px; margin-top: 5px; font-size: 12.5px; color: var(--ink-2); min-width: 0; }
 .cap .artist { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.byline .ang { color: var(--ink); }
+.byline .ang { color: var(--ink); font-weight: 400; }
 .byline .px { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reviewed { width: 12px; height: 12px; flex: none; stroke: var(--ink); fill: none; stroke-width: 2; }
 .personal { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
