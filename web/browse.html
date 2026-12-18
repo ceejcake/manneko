@@ -69,23 +69,6 @@
       </section>
 
       <div class="rail-more" id="rail-more">
-        <section class="chart" aria-labelledby="chart-title">
-          <div class="chart-head">
-            <h2 id="chart-title">Where the drawings are</h2>
-            <span class="note" id="coverage-note"></span>
-          </div>
-          <canvas id="coverage" role="img" aria-label="Coverage chart: drawings per 15° of yaw and pitch. Click a cell to jump to that angle."></canvas>
-          <div class="legend">
-            <p class="note">One head per 15° of yaw and pitch, drawn at that angle. Bigger heads, more drawings. Click to jump there.</p>
-            <ul class="fills" aria-label="Confidence fill">
-              <li><span class="sw sw-high"></span>High</li>
-              <li><span class="sw sw-medium"></span>Medium</li>
-              <li><span class="sw sw-low"></span>Low confidence</li>
-            </ul>
-          </div>
-        </section>
-
-
         <details class="section">
           <summary>Filters</summary>
           <label class="field" for="search">Artist, character or series
@@ -113,6 +96,23 @@
             </select>
           </label>
         </details>
+
+        <section class="chart" aria-labelledby="chart-title">
+          <div class="chart-head">
+            <h2 id="chart-title">Where the drawings are</h2>
+            <span class="note" id="coverage-note"></span>
+          </div>
+          <canvas id="coverage" role="img" aria-label="Coverage chart: drawings per 15° of yaw and pitch. Click a cell to jump to that angle."></canvas>
+          <div class="legend">
+            <p class="note">One head per 15° of yaw and pitch, drawn at that angle. Bigger heads, more drawings. Click to jump there.</p>
+            <ul class="fills" aria-label="Confidence fill">
+              <li><span class="sw sw-high"></span>High</li>
+              <li><span class="sw sw-medium"></span>Medium</li>
+              <li><span class="sw sw-low"></span>Low confidence</li>
+            </ul>
+          </div>
+        </section>
+
 
 
         <details class="section dev">

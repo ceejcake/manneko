@@ -177,6 +177,8 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
 .presets .btn { height: 28px; padding: 0 9px; font-size: 12.5px; background: var(--paper); }
 
 .chart { margin-top: 18px; }
+/* Filters sit right under the angle boxes; the chart follows, ruled off from them. */
+.section + .chart { border-top: var(--rule) solid var(--ink); padding-top: 14px; margin-top: 0; }
 .chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-bottom: 8px; }
 .chart h2 { font: 700 19px/1.15 var(--face-label); }
 #coverage { display: block; width: 100%; aspect-ratio: 2; border: var(--rule) solid var(--ink); background: var(--paper); cursor: crosshair; }

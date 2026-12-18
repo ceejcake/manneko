@@ -13,7 +13,10 @@ $py = Join-Path $root ".venv-gpu\Scripts\python.exe"
 
 function Invoke-Step($name, [scriptblock]$cmd) {
     Write-Host "`n== $name" -ForegroundColor Cyan
-    & $cmd
+    # Windows PowerShell turns anything a program writes to stderr (a Python or wrangler warning)
+    # into an error under "Stop"; judge each step by its exit code instead.
+    $ErrorActionPreference = "Continue"
+    try { & $cmd 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = "Stop" }
     if ($LASTEXITCODE -ne 0) { throw "$name failed (exit $LASTEXITCODE); nothing after it ran." }
 }
 
