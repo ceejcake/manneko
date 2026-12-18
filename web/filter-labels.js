@@ -15,7 +15,7 @@ export function setupFilterLabels({ $, refAt, viewerRef }) {
   let labels = {};      // danbooru post id -> true (keep) / false (skip)
   let hovered = null;   // grid card under the pointer
   let busy = false;
-  const on = () => box.checked;
+  const on = () => box.checked && !document.documentElement.classList.contains("visitor");   // off in the visitor view
   const say = (text, error = false) => { status.textContent = text; status.classList.toggle("error", error); };
 
   function paint(id) {

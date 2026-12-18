@@ -22,7 +22,7 @@ import csv
 import hashlib
 import json
 import time
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -248,6 +248,45 @@ def expression_index(data: Path) -> dict[int, str]:
         except ValueError:
             continue
     return out
+
+
+# The browser's tag search and the viewer's "All tags" list (web/tag-search.js) read a compact index
+# of the tags kept here. Artist guesses are left out (the post's own artist is shown instead), and
+# so are ratings and years: they describe the file, not what is drawn.
+TAG_CUT = 0.35
+INDEX_KINDS = {"general": "g", "character": "c", "copyright": "s"}
+
+
+def tag_categories(model_dir: Path = MODEL_DIR) -> dict[str, str]:
+    """Tag -> its category (general, character, copyright, artist, year, rating), from the
+    model's metadata file; {} when the model folder is not here."""
+    path = Path(model_dir) / META
+    if not path.exists():
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)["tag_to_category"]
+
+
+def tag_index(sources, categories: dict[str, str], cut: float = TAG_CUT) -> dict:
+    """The tags of each image, for the browser. sources: (data folder, image ids to include or
+    None for all) pairs. Returns {"cut", "tags": [names, most used first], "kinds": one letter a
+    tag (g general, c character, s series), "images": {id: [tag numbers, surest first]}}."""
+    per = {}
+    for data, ids in sources:
+        for i, r in read_tags(data).items():
+            if ids is not None and i not in ids:
+                continue
+            try:
+                tags = json.loads(r.get("tags") or "{}")
+            except ValueError:
+                continue
+            per[i] = [t for t, p in sorted(tags.items(), key=lambda kv: -kv[1])
+                      if p >= cut and categories.get(t) in INDEX_KINDS and not t.isdigit()]
+    used = Counter(t for tags in per.values() for t in tags)
+    names = [t for t, _ in sorted(used.items(), key=lambda kv: (-kv[1], kv[0]))]
+    number = {t: n for n, t in enumerate(names)}
+    return {"cut": cut, "tags": names, "kinds": "".join(INDEX_KINDS[categories[t]] for t in names),
+            "images": {str(i): [number[t] for t in tags] for i, tags in sorted(per.items()) if tags}}
 
 
 def tag_library(data: Path, batch: int = 16, limit: int | None = None, tagger=None) -> dict:

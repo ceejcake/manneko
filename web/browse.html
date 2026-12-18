@@ -12,6 +12,16 @@
       document.documentElement.dataset.theme = ["light", "dark"].includes(forced) ? forced
         : saved === "dark" ? "dark" : "light";
     } catch { document.documentElement.dataset.theme = "light"; }
+    // Local only: the visitor view hides the dev tools, as the public site does (visitor-view.js).
+    // ?visitor=1 turns it on, ?visitor=0 off; the choice is remembered.
+    try {
+      if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        const v = new URLSearchParams(location.search).get("visitor");
+        if (v === "1") localStorage.setItem("mannekoVisitorView", "1");
+        else if (v === "0") localStorage.removeItem("mannekoVisitorView");
+        if (localStorage.getItem("mannekoVisitorView") === "1") document.documentElement.classList.add("visitor");
+      }
+    } catch {}
   </script>
   <link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/archivo-narrow-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -71,8 +81,8 @@
       <div class="rail-more" id="rail-more">
         <details class="section">
           <summary>Filters</summary>
-          <label class="field" for="search">Artist, character or series
-            <input type="search" id="search" placeholder="e.g. hatsune miku">
+          <label class="field" for="search">Tags, artist, character or series
+            <input type="search" id="search" placeholder="e.g. hatsune miku, glasses">
           </label>
           <div class="tag-filters" id="tag-filters"></div>
           <label class="field" for="confidence">Pose confidence
@@ -117,7 +127,10 @@
 
         <details class="section dev">
           <summary>Dev tools</summary>
-          <a class="dev-link" href="train.html">Review poses</a>
+          <div class="dev-actions">
+            <a class="dev-link" href="train.html">Review poses</a>
+            <button class="btn quiet" id="visitor-on" type="button">View as a visitor</button>
+          </div>
           <label class="field" for="scope">Scope
             <select class="select" id="scope"><option value="angle">Current angle</option><option value="library">All angles</option></select>
           </label>
@@ -503,6 +516,9 @@
 
   <!-- First visit only (welcome.js). The tile is one piece of the logo; commissioned mascot
        art is meant to take its place later. -->
+  <!-- Local visitor view (visitor-view.js): the way back to the dev tools. Never shows on the public site. -->
+  <button class="visitor-exit" id="visitor-exit" type="button">Visitor view<span>Show dev tools</span></button>
+
   <dialog class="welcome" id="welcome" aria-labelledby="welcome-title">
     <header class="welcome-head">
       <div class="welcome-tile" aria-hidden="true"></div>

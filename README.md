@@ -41,7 +41,7 @@ pitch and roll, and check or correct the estimated angle on a 3D head.
 
 | Launcher | What it starts |
 |---|---|
-| `launchers/3 - browse references.bat` | Reference browser; Dev tools → Review poses opens the review page |
+| `launchers/3 - browse references.bat` | Reference browser; Dev tools → Review poses opens the review page, and Dev tools → View as a visitor hides the dev tools as the public site does (the Visitor view tag at the bottom left turns them back on; `?visitor=1` / `?visitor=0` also work) |
 | `launchers/7 - preview v4.bat` | v4 pose estimates, port 8004 (GPU environment) |
 
 The page opens at http://127.0.0.1:8000/. From a terminal in the repo root the same server is:

@@ -35,7 +35,7 @@ from manneko.train_page import TrainPage
 from manneko.pose import yaw_calibration
 from manneko.pipeline.hq import source_index
 from manneko.pipeline.layout import excluded_ids
-from manneko.pipeline.haruka import expression_index
+from manneko.pipeline.haruka import expression_index, tag_categories, tag_index
 from manneko import ROOT
 
 WEB_DIR = ROOT / "web"
@@ -375,6 +375,7 @@ class RefLibrary:
         self._mtime = None
         self._refs: list[dict] = []
         self._by_key: dict[str, dict] = {}
+        self._tags = (None, None)   # (tags_haruka.csv modified time, index)
 
     def refs(self) -> list[dict]:
         """Rows of final.csv, reloaded whenever the file changes."""
@@ -467,6 +468,20 @@ class RefLibrary:
                 self._refs, self._by_key = refs, by_key
                 self._mtime = mtime
             return self._refs
+
+    def tags(self) -> dict | None:
+        """The tag index of this library's references (haruka.tag_index), or None without Haruka
+        tags or the model's tag list. Rebuilt when tags_haruka.csv changes."""
+        path = self.data_dir / "tags_haruka.csv"
+        mtime = modified(path)
+        if mtime is None:
+            return None
+        with self._lock:
+            if self._tags[0] != mtime:
+                categories = tag_categories()
+                ids = {r["id"] for r in self._refs}
+                self._tags = (mtime, tag_index([(self.data_dir, ids)], categories) if categories else None)
+            return self._tags[1]
 
     def set_hidden(self, payload, queue=None):
         self.refs()
@@ -966,6 +981,14 @@ def make_handler(store: LabelStore, library: RefLibrary, queue: LabelQueue):
                 if route == "/api/refs":
                     refs = library.refs()
                     self._json(HTTPStatus.OK, {"source": str(library.csv_path), "refs": refs, "hidden": sorted(hidden_faces(library.review_path))})
+                    return
+                if route == "/api/tags":
+                    library.refs()
+                    index = library.tags()
+                    if index is None:
+                        self._json(HTTPStatus.NOT_FOUND, {"error": "No Haruka tags for this library."})
+                    else:
+                        self._json(HTTPStatus.OK, index)
                     return
                 if route == "/api/feedback":
                     self._json(HTTPStatus.OK, queue.feedback())

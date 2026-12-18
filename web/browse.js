@@ -2,12 +2,14 @@ import "./welcome.js";
 import "./tabs.js";
 import "./board.js";
 import "./report.js";
+import { visitorView } from "./visitor-view.js";
 import { removals } from "./remove.js";
 import { turnBox } from "./orientation.js";
 import { qualityControls } from "./quality.js";
 import { setupPractice } from "./practice.js";
 import { setupTagFilters } from "./tag-filters.js";
 import { setupFilterLabels } from "./filter-labels.js";
+import { setupTagSearch, tagKey, tagLabel } from "./tag-search.js";
 import * as THREE from "three";
 import { anglesToR, buildLoomis, buildSphere, disposeGroup, headMeshReady, makeHead3D, setHeadPose } from "./head.js";
 
@@ -172,6 +174,9 @@ let hiddenFaces = new Set();
 // Opened / saved drawings and timed practice (kept in this browser; see practice.js).
 // People / colour / style checkboxes and the Expressions dropdown in Filters (see tag-filters.js).
 const tagFilters = setupTagFilters({ mount: $("tag-filters"), onChange: () => applyFilters() });
+// The search box's tag chips and suggestions, and the viewer's tags (see tag-search.js).
+const tagSearch = setupTagSearch({ input: $("search"), getRefs: () => refs.filter((r) => !hiddenFaces.has(r.key)),
+  onChange: () => applyFilters() });
 const practice = setupPractice({
   $, getMatches: () => matches, openViewer: (i) => openViewer(i),
   // lastSignature: the same drawings may now carry different marks (e.g. after "Forget").
@@ -334,6 +339,7 @@ function computeMatches() {
       if (!settings.ignoreRoll && Math.abs(wrap(r.roll - p.roll)) > t.roll) continue;
     }
     if (query && !`${r.artist} ${r.characters} ${r.copyrights ?? ""}`.toLowerCase().includes(query)) continue;
+    if (!tagSearch.matches(r)) continue;
     const R = settings.ignoreRoll ? anglesToR({ yaw: r.yaw, pitch: r.pitch, roll: p.roll }) : (r.R ??= anglesToR(r));
     const dist = geodesicDeg(target, R);
     const prev = best.get(r.key);
@@ -401,7 +407,7 @@ function renderGrid() {
   const total = matches.length;
   for (const b of $("bands").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", $("my-rating").value === "all" && $("reviews").value === "all" && $("scope").value === "library" && !Number(settings.minPixels) &&
-      !$("hiddenOnly").checked && !$("search").value && settings.detail === b.dataset.quality &&
+      !$("hiddenOnly").checked && !$("search").value && !tagSearch.active() && settings.detail === b.dataset.quality &&
       settings.confidence === b.dataset.confidence ? "true" : "false");
   }
   const showing = Math.min(shown, total);
@@ -483,10 +489,10 @@ function cardHtml(r) {
     </div>
     <div class="cap">
       <span class="fig"></span>
-      <span class="ang">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</span>
+      <span class="artist" title="${escapeHtml(r.characters)}">${escapeHtml(r.artist || "unknown artist")}</span>
       <span class="sw sw-${band}" title="${band} confidence · ${r.confidence}/100"></span>
     </div>
-    <div class="byline">${edits[r.key] ? CHECK_SVG : ""}<span class="artist" title="${escapeHtml(r.characters)}">${escapeHtml(r.artist || "unknown artist")}</span>
+    <div class="byline">${edits[r.key] ? CHECK_SVG : ""}<span class="ang">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</span>
       <span class="px"><span class="dist" title="Degrees from your angle"></span>${r.metrics ? " · " + r.metrics[0] + " px" : ""}</span></div>
     ${humanConfidence[r.key] ? `<div class="personal">My angle confidence · ${Number(humanConfidence[r.key])}/10</div>` : ""}
     ${ratings[r.key] ? `<div class="personal">My rating · ${escapeHtml(ratings[r.key])}</div>` : ""}
@@ -652,6 +658,49 @@ $("keep-unsure").onclick = () => stepQuality();
 $("keep-back").onclick = () => { if (viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-back").onclick = () => { if (!quality.busy && viewerIndex > 0) openViewer(viewerIndex-1); };
 $("quality-skip").onclick = () => { if (!quality.busy) stepQuality(); };
+// The viewer's names and tags: each adds a filter chip (tag-search.js) and closes the viewer, so the
+// grid shows the faces that share it. "Show all tags" lists the picture's Haruka tags, and stays
+// open from face to face once opened.
+let viewerFace = null;
+let allTagsOpen = false;
+const tagButton = (name) => `<button type="button" class="v-tag" data-tag="${escapeHtml(tagKey(name))}">${escapeHtml(tagLabel(tagKey(name)))}</button>`;
+// A comma stays with the name before it, so a wrapped line never starts with one.
+const tagButtons = (names) => {
+  const list = String(names).split(/\s+/).filter(Boolean);
+  return list.map((n, i) => `<span class="v-name">${tagButton(n)}${i < list.length - 1 ? "," : ""}</span>`).join(" ");
+};
+
+async function showAllTags(r) {
+  const more = $("v-more"), box = $("v-tags");
+  if (!more) return;
+  more.setAttribute("aria-expanded", String(allTagsOpen));
+  box.hidden = !allTagsOpen;
+  if (!allTagsOpen) { more.textContent = "Show all tags"; return; }
+  more.textContent = "Loading tags…";
+  const tags = await tagSearch.tagsOf(r.id);
+  if (viewerFace !== r || !allTagsOpen) return;   // moved on while the tags loaded
+  more.textContent = "Show fewer tags";
+  const own = new Set([r.artist, ...String(r.characters ?? "").split(/\s+/), ...String(r.copyrights ?? "").split(/\s+/)].map(tagKey));
+  const rest = (tags || []).filter((t) => !own.has(t.key));
+  box.innerHTML = rest.length ? rest.map((t) => tagButton(t.key)).join("")
+    : `<p class="note">${tags ? "No other tags for this picture." : "Tags aren't available for this picture."}</p>`;
+}
+
+$("viewer-meta").addEventListener("click", (e) => {
+  const tag = e.target.closest(".v-tag");
+  if (tag) {
+    $("viewer").close();
+    const filters = $("search").closest("details");
+    if (filters) filters.open = true;
+    tagSearch.add(tag.dataset.tag);
+    return;
+  }
+  if (e.target.closest("#v-more") && viewerFace) {
+    allTagsOpen = !allTagsOpen;
+    showAllTags(viewerFace);
+  }
+});
+
 $("viewer").addEventListener("close", () => {
   run = null;
   keepMode = null;
@@ -690,17 +739,21 @@ function openViewer(i) {
     $("quality-progress").textContent = `${i+1} of ${run.length.toLocaleString()} · Shuffled library · Skip defers this face`;
   }
   showImage(r);
+  viewerFace = r;
   // The viewer's Report button (report.js) reports the face on screen.
   $("viewer").dispatchEvent(new CustomEvent("viewerface", { detail: r }));
   const band = confidenceBand(r);
   $("viewer-angles").innerHTML = `<div class="v-angle">${miniHead(r)}
       <div class="v-nums">Y${signed(r.yaw)} P${signed(r.pitch)} R${signed(r.roll)}</div></div>
     <p class="v-delta"><b>${dist.toFixed(1)}°</b> from your angle${r.mirrored ? " · shown mirrored" : ""}</p>`;
-  $("viewer-meta").innerHTML = `<div class="artist">${escapeHtml(r.artist || "unknown artist")}</div>
-    ${r.characters ? `<div class="sub">${escapeHtml(r.characters)}</div>` : ""}
-    ${r.copyrights ? `<div class="sub">${escapeHtml(r.copyrights)}</div>` : ""}
+  $("viewer-meta").innerHTML = `<div class="artist">${r.artist ? tagButton(r.artist) : "unknown artist"}</div>
+    ${r.characters ? `<div class="sub">${tagButtons(r.characters)}</div>` : ""}
+    ${r.copyrights ? `<div class="sub">${tagButtons(r.copyrights)}</div>` : ""}
+    <button type="button" class="btn quiet v-more" id="v-more" aria-expanded="false" aria-controls="v-tags">Show all tags</button>
+    <div class="v-tags" id="v-tags" hidden></div>
     <div class="v-conf"><span class="sw sw-${band}"></span>${band[0].toUpperCase() + band.slice(1)} pose confidence · ${r.detail} reference quality</div>
     ${r.profile_points ? `<p class="note">Profile estimate from ${r.profile_points} visible landmarks. The angle may be less precise.</p>` : ""}`;
+  if (allTagsOpen) showAllTags(r);
   $("viewer-diag").innerHTML = `<div>Pose confidence ${r.confidence}/100${r.reasons.length ? " · " + escapeHtml(r.reasons.join(" · ")) : ` · ${r.points ?? "?"} landmarks`}</div>
     ${r.metrics ? `<div>${r.metrics[0]} px short side · ${r.metrics[1]}% of image · edge score ${r.metrics[2].toFixed(1)}${r.metrics[3] != null ? ` · sharpness ${Math.round(r.metrics[3])}` : ""}</div>` : ""}
     <div>${r.fitted ? "Fitted" : "Original"} template · fit error ${r.fit_error.toFixed(3)}</div>`;
@@ -946,8 +999,8 @@ document.addEventListener("keydown", (e) => {
     if (act) { e.preventDefault(); act(); }
     return;
   }
-  if (removal.busy || quality.busy || (imageReady && quality.shortcut(e))) return;
-  if (e.key.toLowerCase() === "x" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (removal.busy || quality.busy || (imageReady && !visitorView() && quality.shortcut(e))) return;
+  if (e.key.toLowerCase() === "x" && !e.ctrlKey && !e.metaKey && !e.altKey && !visitorView()) {
     if (!e.repeat && (run || !$("hiddenOnly").checked)) $("visibility").click();
     return;
   }
@@ -1009,7 +1062,7 @@ const LABELS = {
 function filtersActive() {
   return settings.confidence !== "all" || settings.detail !== "all" || Number(settings.minPixels) > 0 ||
     !!$("search").value.trim() || $("my-rating").value !== "all" || $("reviews").value !== "all" || $("hiddenOnly").checked ||
-    tagFilters.active();
+    tagFilters.active() || tagSearch.active();
 }
 // One line that says what the grid is showing, so nothing is filtered silently.
 function renderSummary() {
@@ -1023,7 +1076,7 @@ function renderSummary() {
   if (Number(settings.minPixels)) parts.push(`faces ${settings.minPixels} px and up`);
   const q = $("search").value.trim();
   if (q) parts.push(`“${q}”`);
-  parts.push(...tagFilters.describe());
+  parts.push(...tagSearch.describe(), ...tagFilters.describe());
   if (settings.sort !== DEFAULTS.sort) parts.push(LABELS.sort[settings.sort]);
   if ($("hiddenOnly").checked) parts.push("hidden faces");
   $("summary").textContent = parts.join(" · ");
@@ -1058,6 +1111,7 @@ $("reviews").onchange = () => {
 $("use-edits").onchange = () => { lastSignature = ""; applyFilters(); };
 $("reset-filters").onclick = () => {
   tagFilters.reset();
+  tagSearch.reset();
   $("reviews").value = "all";
   $("my-rating").value = "all";
   for (const name of ["confidence","detail","minPixels"]) settings[name] = DEFAULTS[name];

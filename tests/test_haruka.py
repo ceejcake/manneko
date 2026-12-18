@@ -41,6 +41,28 @@ class HarukaTest(unittest.TestCase):
             self.assertEqual(haruka.expression_index(data), {7: "tongue sweat", 8: ""})
             self.assertEqual(haruka.expression_index(data / "missing"), {})
 
+    def test_tag_index_keeps_what_is_drawn(self):
+        """The browser's index: tags at the cutoff, surest first, most used tag numbered first;
+        no artist guesses, ratings or years; only the images asked for."""
+        cats = {"1girl": "general", "glasses": "general", "saber_(fate)": "character", "fate_(series)": "copyright",
+                "some_artist": "artist", "general": "rating", "2004": "general", "smile": "general"}
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            with open(data / haruka.OUT_NAME, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=["id", "tags"])
+                w.writeheader()
+                w.writerow({"id": 1, "tags": json.dumps({"glasses": 0.6, "1girl": 0.99, "saber_(fate)": 0.9,
+                                                         "some_artist": 0.95, "general": 0.9, "2004": 0.5, "smile": 0.2})})
+                w.writerow({"id": 2, "tags": json.dumps({"1girl": 0.98, "fate_(series)": 0.4})})
+                w.writerow({"id": 3, "tags": json.dumps({"1girl": 0.97})})
+            index = haruka.tag_index([(data, {1, 2})], cats)
+        self.assertEqual(index["tags"][0], "1girl")
+        names = lambda i: [index["tags"][n] for n in index["images"][i]]
+        self.assertEqual(names("1"), ["1girl", "saber_(fate)", "glasses"])
+        self.assertEqual(names("2"), ["1girl", "fate_(series)"])
+        self.assertNotIn("3", index["images"])
+        self.assertEqual(dict(zip(index["tags"], index["kinds"])), {"1girl": "g", "saber_(fate)": "c", "glasses": "g", "fate_(series)": "s"})
+
     def test_tags_only_new_images(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

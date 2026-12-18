@@ -49,7 +49,7 @@ SITE, BUCKET = OUT / "site", OUT / "bucket"
 VERSIONS = Path(__file__).with_name("model-versions.json")   # published model numbers (build_info)
 
 SCRIPTS = ["browse.js", "practice.js", "head.js", "orientation.js", "quality.js", "remove.js",
-           "aspects.js", "toolbar.js", "tag-filters.js", "filter-labels.js", "welcome.js", "tabs.js", "links.js", "board.js", "board-api.js", "report.js"]
+           "aspects.js", "toolbar.js", "tag-filters.js", "filter-labels.js", "welcome.js", "tabs.js", "links.js", "board.js", "board-api.js", "report.js", "visitor-view.js", "tag-search.js"]
 STYLES = ["browse.css", "practice.css"]
 ENTRIES = ["browse.js", "toolbar.js"]        # the page's two <script type="module">, in order
 THREE = "vendor/three/build/three.module.js"
@@ -63,6 +63,7 @@ THUMB_QUALITY = 88   # WebP. Measured on 160 crops against the JPEG (quality 88)
 PATCHES = [
     ("browse.js", 'fetch("/api/feedback")', 'fetch("api/feedback.json")'),
     ("browse.js", 'fetch("/api/refs")', 'fetch("api/refs.json")'),
+    ("tag-search.js", 'fetch("/api/tags")', 'fetch("api/tags.json")'),
     # Grid crops are pre-rendered straightened (thumb_tilt below): one crop per face, turned so
     # the head sits upright, as the local browser's Straighten does. The tilt in the address only
     # makes browsers and the Worker's cache fetch a crop again when its tilt changed.
@@ -167,7 +168,7 @@ def bundle(work: Path) -> None:
         sys.exit("esbuild could not bundle the page scripts")
 
 
-def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) -> None:
+def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None, tags: dict | None = None) -> None:
     web, work = ROOT / "web", OUT / "bundle-src"
     for d in (SITE, work):
         if d.exists():
@@ -179,6 +180,8 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) 
     (SITE / "api/refs.json").write_text(json.dumps({"source": "", "refs": refs, "hidden": []},
                                                    separators=(",", ":")), encoding="utf8")
     (SITE / "api/feedback.json").write_text(json.dumps(feedback, separators=(",", ":")), encoding="utf8")
+    (SITE / "api/tags.json").write_text(json.dumps(tags or {"cut": 0, "tags": [], "kinds": "", "images": {}},
+                                                   separators=(",", ":")), encoding="utf8")
 
     # Scripts: patched copies, each address they fetch given its version, then one bundle.
     texts = {name: (web / name).read_text(encoding="utf8") for name in SCRIPTS}
@@ -188,7 +191,7 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None) 
             page = replace_once(page, old, new, "browse.html")
         else:
             texts[name] = replace_once(texts[name], old, new, name)
-    for name, rel in (("browse.js", "api/refs.json"), ("browse.js", "api/feedback.json"),
+    for name, rel in (("browse.js", "api/refs.json"), ("browse.js", "api/feedback.json"), ("tag-search.js", "api/tags.json"),
                       ("head.js", "models/anime_head.bin")):
         texts[name] = replace_once(texts[name], f'{rel}"', f'{versioned(rel)}"', name)
     for name, text in texts.items():
@@ -277,6 +280,9 @@ OTHER_LIBRARIES = [("hq", Path(r"C:\Users\ceejc\manneko\data_hq"), Path(r"C:\Use
 # Full views: twitter-likes-sorter's export where it made one (Danbooru), else made here from the
 # best original there is: Danbooru originals fetched again (the library keeps 1024 px copies),
 # osu! backgrounds in the osu! folder, Twitter likes; pixiv keeps its 1200 px library copy.
+# The Haruka tagger's tag list (which tags are artists, characters, series): the model folder lives
+# in the main clone, outside git.
+HARUKA_DIRS = [ROOT / "models" / "haruka-tagger", Path(r"C:\Users\ceejc\manneko\models\haruka-tagger")]
 DANBOORU_ORIGINALS = Path(r"C:\Users\ceejc\manneko\dist\originals\danbooru")
 TWITTER_LIKES = Path(r"C:\twitter-likes\likes")
 FULL_SIDE, HEAD_TARGET, FULL_QUALITY = 1600, 500, 82   # long side; kept larger (never upscaled) for small heads
@@ -343,6 +349,18 @@ def thumb_tilt(ref: dict, edit: dict | None = None) -> int:
     pose = edit or ref
     tilt = round(app.head_tilt(pose["yaw"], pose["pitch"], pose["roll"]))
     return tilt if abs(tilt) >= 3 else 0
+
+
+def site_tags(libs, refs) -> dict:
+    """The tag index (haruka.tag_index) of the images on the site, from every library's Haruka tags."""
+    from manneko.pipeline import haruka
+    model = next((d for d in HARUKA_DIRS if (d / haruka.META).exists()), None)
+    if model is None:
+        sys.exit("The Haruka tag list is missing (models/haruka-tagger/" + haruka.META + "): the site's tags need it")
+    ids = {r["id"] for r in refs}
+    index = haruka.tag_index([(data, ids) for _, data, _ in libs], haruka.tag_categories(model))
+    print(f"Tags: {len(index['tags']):,} for {len(index['images']):,} of {len(ids):,} images")
+    return index
 
 
 def main() -> None:
@@ -420,7 +438,7 @@ def main() -> None:
     keys = {r["key"] for r in refs}
     public_feedback = {"edits": edits, "hidden": [], "quality": {}, "human_confidence": {}, "reserved": []}
     info = build_info({"filter": quality_filter()})
-    build_site(refs, public_feedback, info)
+    build_site(refs, public_feedback, info, site_tags(libs, refs))
     for name, (faces, images) in per_lib.items():
         print(f"  {name}: {faces:,} faces from {images:,} images")
     print(f"{len(refs):,} references from {len({r['id'] for r in refs}):,} images (of {total:,} local "

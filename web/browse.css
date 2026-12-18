@@ -85,6 +85,17 @@ body {
 h1, h2, p { margin: 0; }
 b { font-weight: 650; }
 a { color: inherit; text-underline-offset: .2em; }
+/* Local visitor view (visitor-view.js): hide what the public build hides (build.py PUBLIC_CSS). */
+.visitor .section.dev, .visitor .viewer-dev, .visitor label.check:has(#straighten) { display: none !important; }
+.visitor-exit { display: none; }
+.visitor .visitor-exit {
+  position: fixed; left: 12px; bottom: 12px; z-index: 30;
+  display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 11px;
+  border: var(--rule) solid var(--ink); background: var(--ink); color: var(--paper);
+  font: 700 12.5px/1 var(--face-label); letter-spacing: .05em; text-transform: uppercase; cursor: pointer;
+}
+.visitor .visitor-exit span { font: 600 12.5px/1 var(--face-ui); letter-spacing: 0; text-transform: none; text-decoration: underline; text-underline-offset: .2em; }
+.visitor .visitor-exit:hover span { text-decoration-thickness: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: 12px; top: -48px; z-index: 20; background: var(--ink); color: var(--paper); padding: 8px 12px; }
 .skip:focus { top: 8px; }
@@ -253,6 +264,27 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var
   cursor: pointer;
 }
 .field input[type=search]::placeholder { color: var(--ink-2); opacity: 1; }
+/* Tag suggestions (tag-search.js): open in place under the search box, like the Expressions list. */
+.suggest {
+  list-style: none; margin: -1px 0 0; padding: 4px 0;
+  border: var(--rule) solid var(--ink); border-top: 0; background: var(--paper-hi); color: var(--ink);
+}
+.suggest li { display: flex; align-items: baseline; gap: 6px; padding: 6px 10px; font-size: 13.5px; cursor: pointer; min-width: 0; }
+.suggest li[aria-selected="true"] { background: var(--ink); color: var(--paper); }
+.suggest-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.suggest-kind { flex: none; font-size: 11.5px; color: var(--ink-2); }
+.suggest-count { flex: none; margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.suggest li[aria-selected="true"] :is(.suggest-kind, .suggest-count) { color: inherit; }
+.suggest .suggest-none { color: var(--ink-2); cursor: default; }
+/* Chosen tags: each a filter; the × takes it off. */
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tag-chip {
+  display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%;
+  border: var(--rule) solid var(--ink); background: var(--ink); color: var(--paper);
+  font: 600 12.5px/1.2 var(--face-ui); padding: 4px 8px; cursor: pointer; text-align: left;
+}
+.tag-chip span { font-weight: 400; }
+.tag-chip:hover { background: transparent; color: var(--ink); }
 
 /* Dev tools: grouped and quiet, out of the learner's way. */
 .section.dev > summary { font: 600 14px var(--face-ui); color: var(--tint-ink-2); }
@@ -615,9 +647,10 @@ textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height:
   font: inherit; text-align: left; cursor: pointer; min-width: 0;
 }
 /* Dense grids (toolbar.js sets these from the tile width): captions shed detail as tiles shrink. */
-.grid.dense .byline, .grid.dense .cap .sw { display: none; }
+/* Small tiles keep the figure number and the angle; the artist, swatch and size go first. */
+.grid.dense .cap .artist, .grid.dense .cap .sw, .grid.dense .byline .px { display: none; }
 .grid.dense .ang { font-size: 11.5px; }
-.grid.tight .cap { display: none; }
+.grid.tight .cap, .grid.tight .byline { display: none; }
 .grid.tight .mark { font-size: 10px; padding: 2px 4px; }
 .thumb { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--art); border: var(--rule) solid var(--ink); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .5s var(--ease-out); }
@@ -647,7 +680,8 @@ textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height:
 .ang { font: 600 12.5px/1 var(--face-label); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap .sw { margin-left: auto; }
 .byline { display: flex; gap: 8px; margin-top: 5px; font-size: 12.5px; color: var(--ink-2); min-width: 0; }
-.byline .artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cap .artist { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.byline .ang { color: var(--ink); }
 .byline .px { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reviewed { width: 12px; height: 12px; flex: none; stroke: var(--ink); fill: none; stroke-width: 2; }
 .personal { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
@@ -711,6 +745,21 @@ textarea.input { height: auto; min-height: 96px; padding: 8px 10px; line-height:
 .v-delta { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .v-delta b { color: var(--ink); font-weight: 700; }
 #viewer-meta { display: flex; flex-direction: column; gap: 3px; word-break: break-word; }
+/* Names and tags in the viewer: each adds a filter (browse.js tagButton). */
+.v-tag {
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: .2em;
+}
+.v-tag:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+.v-name { white-space: nowrap; }
+.v-name .v-tag { white-space: normal; }
+.v-more { align-self: flex-start; margin-top: 2px; }
+.v-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+.v-tags .v-tag {
+  border: var(--rule) solid var(--ink); padding: 3px 7px; font-size: 12.5px; line-height: 1.2; text-decoration: none; color: var(--ink);
+}
+.v-tags .v-tag:hover { background: var(--ink); color: var(--paper); }
+.v-tags .note { margin: 0; }
 #viewer-meta .artist { font-weight: 650; font-size: 15px; }
 #viewer-meta .sub { color: var(--ink-2); font-size: 13px; }
 .v-conf { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
