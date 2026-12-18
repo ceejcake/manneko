@@ -49,8 +49,9 @@ function loadSettings() {
     // "Ignore roll" and "Straighten tilted faces" are on by default (2026-12-13). Saved settings
     // from before then stored both as off: switch them on once, then leave the choice alone.
     if ((saved.rollDefaults || 0) < 2) { saved.straighten = true; saved.ignoreRoll = true; saved.rollDefaults = 2; }
-    // Random (favouring well-drawn faces) is the default order from 2026-12-16. Saved settings from
-    // before then hold the old default, Closest angle: switch it once, then leave the choice alone.
+    // Random is the default order from 2026-12-16 (weighted by closeness, confidence and quality:
+    // see randomRank). Saved settings from before then hold the old default, Closest angle:
+    // switch it once, then leave the choice alone.
     if ((saved.sortDefaults || 0) < 1) { if (!saved.sort || saved.sort === "closest") saved.sort = "random"; saved.sortDefaults = 1; }
     // On 2026-12-17 the default range was ±5° for a few minutes, and visitors then had a saved ±10°
     // moved to ±5° (tolDefaults 1). It is ±10° again: move those back once; ranges people chose stay.
@@ -359,31 +360,45 @@ function computeMatches() {
   if (settings.sort === "fit") matches.sort((a, b) => b.r.confidence - a.r.confidence || a.dist - b.dist);
   else if (settings.sort === "uncertain") matches.sort((a,b) => a.r.confidence - b.r.confidence || a.dist - b.dist);
   else if (settings.sort === "largest") matches.sort((a,b) => (b.r.metrics?.[0] ?? 0) - (a.r.metrics?.[0] ?? 0) || a.dist - b.dist);
-  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a.r) - randomRank(b.r));
+  else if (settings.sort === "random") matches.sort((a, b) => randomRank(a) - randomRank(b));
   else if (settings.sort === "fresh") matches.sort(practice.freshOrder(randomRank));
   else matches.sort((a, b) => a.dist - b.dist);
 }
 
-// Random order: each face gets a random rank once per page load (or per Shuffle), so the
-// order is new every visit but stays put while you drag the head around. The draw favours faces
-// the quality model scores well (r.qp, 0 poor .. 1 good): the rank is -ln(u) / weight, so a face
-// of weight 1 comes before one of weight 0.4 about 2.5 times as often (weighted sampling without
-// replacement, Efraimidis & Spirakis). Nothing is hidden; lower scores just come up less often.
+// Random order: each face draws a random number once per page load (or per Shuffle), so the
+// order is new every visit but stays put while you look. Its rank is draw / weight, so heavier
+// faces tend to come first (weighted sampling without replacement, Efraimidis & Spirakis); a face
+// of weight 1 comes before one of weight 0.4 about 2.5 times as often. Nothing is hidden. The
+// weight multiplies three things, the first two stronger than the third:
+//   closeness   how near the face is to the chosen angle: a bell curve over the angle between
+//               them, a third of the range wide (±10° yaw and pitch -> 3.3°). Within that a face
+//               loses at most 40%; 7° off it counts about a tenth, 10° off about a hundredth.
+//               Steep angles need this most: faces get rarer away from level, so most of a ±10°
+//               range sits at its level edge. In "All angles" every face counts the same here;
+//   confidence  how sure the pose reading is: high 1, medium 0.3, low 0.1 (the card bands);
+//   quality     the quality model's score (r.qp, 0 poor .. 1 good), in steps of at most 2.5x.
+// So the angle decides first, and quality picks among the many faces that are about as close.
 const QUALITY_WEIGHTS = [[0.8, 1], [0.7, 0.4], [0.5, 0.15]];   // [lowest score, weight]
 const WEIGHT_BELOW = 0.05, WEIGHT_UNSCORED = 0.4;
+const CONFIDENCE_WEIGHTS = { high: 1, medium: 0.3, low: 0.1 };
 function qualityWeight(qp) {
   if (qp == null) return WEIGHT_UNSCORED;
   for (const [floor, weight] of QUALITY_WEIGHTS) if (qp >= floor) return weight;
   return WEIGHT_BELOW;
 }
-const randomRanks = new Map();
-function randomRank(r) {
-  let rank = randomRanks.get(r.key);
-  if (rank === undefined) {
-    rank = -Math.log(1 - Math.random()) / qualityWeight(r.qp);
-    randomRanks.set(r.key, rank);
+function closenessWeight(dist) {
+  if ($("scope").value === "library") return 1;
+  const width = Math.max(2, (settings.tol.yaw + settings.tol.pitch) / 6);
+  return Math.exp(-0.5 * (dist / width) ** 2);
+}
+const randomDraws = new Map();
+function randomRank(m) {
+  let draw = randomDraws.get(m.r.key);
+  if (draw === undefined) {
+    draw = -Math.log(1 - Math.random());
+    randomDraws.set(m.r.key, draw);
   }
-  return rank;
+  return draw / (qualityWeight(m.r.qp) * closenessWeight(m.dist) * CONFIDENCE_WEIGHTS[confidenceBand(m.r)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +544,7 @@ $("more").onclick = () => { shown += PAGE_SIZE; renderGrid(); };
 $("search").addEventListener("input", () => { shown = PAGE_SIZE; update(true); });
 $("sort").addEventListener("change", (e) => { settings.sort = e.target.value; shown = PAGE_SIZE; saveSettings(); update(true); });
 $("shuffle").onclick = () => {
-  randomRanks.clear();
+  randomDraws.clear();
   shown = PAGE_SIZE;
   update(true);
   $("grid").scrollIntoView({ block: "start" });
