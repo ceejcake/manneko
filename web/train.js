@@ -695,7 +695,7 @@ function showLocal() {
   }));
   $("quality").hidden = true;
   $("angles").hidden = false;
-  document.title = "Review poses · Manneko";
+  document.title = "Review poses · manneko";
   if (at.a < 0) advance("a"); else render("a");
 }
 

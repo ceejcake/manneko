@@ -223,6 +223,8 @@ def build_site(refs: list[dict], feedback: dict, info: list[str] | None = None, 
         if f'href="fonts/{font}"' in page:   # the two preloaded faces
             page = replace_once(page, f'href="fonts/{font}"', f'href="{versioned("fonts/" + font)}"', "browse.html")
     page = replace_once(page, 'src="brand/logo.webp"', f'src="{versioned("brand/logo.webp")}"', "browse.html")
+    for icon in ("brand/favicon.png", "brand/apple-touch-icon.png"):
+        page = replace_once(page, f'href="{icon}"', f'href="{versioned(icon)}"', "browse.html")
     if info:
         lines = "".join(f"<span>{html.escape(line)}</span>" for line in info)
         page = replace_once(page, '<p class="build-info" id="build-info" hidden></p>',
@@ -266,6 +268,7 @@ def build_train() -> None:
     if n != 1:
         sys.exit("the import map in web/train.html no longer matches")
     app_js = versioned("train/app.js").removeprefix("train/")
+    page = replace_once(page, 'href="brand/favicon.png"', f'href="../{versioned("brand/favicon.png")}"', "train.html")
     page = replace_once(page, '<script type="module" src="train.js">', f'<script type="module" src="{app_js}">', "train.html")
     (SITE / "train" / "index.html").write_text(page, encoding="utf8")
 

@@ -7,7 +7,7 @@ import { fillLinks } from "./links.js";
 const $ = (id) => document.getElementById(id);
 const results = $("results");
 const VIEWS = { refs: $("view-refs"), faq: $("view-faq"), board: $("view-board") };
-const TITLES = { refs: "Manneko", faq: "FAQ · Manneko", board: "Bugs & suggestions · Manneko" };
+const TITLES = { refs: "manneko", faq: "FAQ · manneko", board: "Bugs & suggestions · manneko" };
 const tabs = [...document.querySelectorAll(".tabs .tab")];
 const scrollTops = {};   // each page keeps its own place when you come back to it
 let current = null;
